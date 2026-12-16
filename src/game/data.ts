@@ -17,7 +17,13 @@ import type {
 export const TICK_MS = 30_000; // game-time between character ticks
 export const FIRE_WOOD_COST = 2;
 export const CABIN_BASE_COST = 10;
-export const CABIN_MAX_PROGRESS = 5;
+export const COOKING_STATION_COST = 5;
+export const BOOKSHELF_COST = 4;
+/** Building XP granted to every resting hand whenever a construction completes. */
+export const CONSTRUCT_BUILDING_XP = 6;
+/** How many hands the camp can hold. */
+export const HOUSING_CAPACITY_TENT = 3;
+export const HOUSING_CAPACITY_CABIN = 6;
 export const SCOUT_MINUTES = 15;
 export const QUEST_MIN_MINUTES = 1;
 export const QUEST_MAX_MINUTES = 360;
@@ -30,11 +36,8 @@ export const CREATION_STAT_MAX = 10;
 export const RUSH_QUEST_COST = { wood: 0 };
 export const RUSH_TASK_COST: Record<TaskType, { wood: number }> = {
   guard: { wood: 0 },
-  farm: { wood: 0 },
   cook: { wood: 0 },
-  build: { wood: 0 },
   learn: { wood: 0 },
-  rest: { wood: 0 },
 };
 
 export function rushCostLabel(cost: { wood: number }): string {
@@ -75,8 +78,8 @@ export const SKILL_META: Record<SkillId, { name: string; desc: string; effect: (
   },
   building: {
     name: 'Building',
-    desc: 'Raising and mending.',
-    effect: (lv) => `-${Math.min(40, (lv - 1) * 5)}% cabin wood cost`,
+    desc: 'Raised by constructing.',
+    effect: (lv) => `-${Math.min(40, (lv - 1) * 5)}% construction cost`,
   },
   combat: {
     name: 'Combat',
@@ -121,7 +124,7 @@ export const RESOURCES: Record<
     name: 'Raw Squirrel',
     short: 'Raw meat',
     icon: 'meat',
-    desc: 'Not food yet. Cook it over a lit campfire.',
+    desc: 'Not food yet. Cook it at the Cooking Station over a lit fire.',
   },
   cookedSquirrel: {
     name: 'Cooked Squirrel',
@@ -247,7 +250,8 @@ export const TOOL_BLURB: Record<ToolId, string> = {
 /*  Camp tasks                                                         */
 /* ------------------------------------------------------------------ */
 
-export const TASK_IDS: TaskType[] = ['guard', 'farm', 'cook', 'build', 'learn', 'rest'];
+/** Assignable camp duties. Unassigned hands simply rest (the default state). */
+export const TASK_IDS: TaskType[] = ['guard', 'cook', 'learn'];
 
 export const TASK_META: Record<
   TaskType,
@@ -260,40 +264,31 @@ export const TASK_META: Record<
     effect: 'While anyone guards, raiders stay away. Earns Combat XP.',
     skill: 'combat',
   },
-  farm: {
-    name: 'Farm',
-    icon: 'farm',
-    desc: 'Tends the garden patch.',
-    effect: 'Brings in berries over time. Earns Gathering XP.',
-    skill: 'gathering',
-  },
   cook: {
     name: 'Cook',
     icon: 'cook',
-    desc: 'Works the campfire.',
-    effect: 'Cooks raw squirrel while the fire burns. Earns Cooking XP.',
+    desc: 'Works the Cooking Station.',
+    effect: 'Cooks raw squirrel while the tent fire burns. Needs a Cooking Station. Earns Cooking XP.',
     skill: 'cooking',
-  },
-  build: {
-    name: 'Build',
-    icon: 'build',
-    desc: 'Mends and improves the camp.',
-    effect: `Shaves 1 wood off the cabin cost every 2 min (max ${CABIN_MAX_PROGRESS}). Earns Building XP.`,
-    skill: 'building',
   },
   learn: {
     name: 'Learn',
     icon: 'learn',
-    desc: 'Studies this strange place.',
-    effect: 'Earns character XP over time.',
-  },
-  rest: {
-    name: 'Rest',
-    icon: 'rest',
-    desc: 'Sits by the fire.',
-    effect: 'Recovers stamina and steadies mood.',
+    desc: 'Studies at the bookshelf.',
+    effect: 'Earns character XP over time. Needs a Bookshelf.',
   },
 };
+
+/** Locked duty rows shown on the board before their building exists. */
+export const LOCKED_DUTY_ROWS: { key: string; name: string; icon: string; effect: string; unlock: string }[] = [
+  {
+    key: 'farm',
+    name: 'Farm',
+    icon: 'farm',
+    effect: 'Grows berries over time. Earns Gathering XP.',
+    unlock: 'Unlocks when garden plots can be built.',
+  },
+];
 
 /* ------------------------------------------------------------------ */
 /*  Areas                                                              */

@@ -3,6 +3,9 @@ import { persist } from 'zustand/middleware';
 import {
   AREAS,
   AREA_LIST,
+  BOOKSHELF_COST,
+  CONSTRUCT_BUILDING_XP,
+  COOKING_STATION_COST,
   FIRE_WOOD_COST,
   ITEMS,
   MAX_PARTY,
@@ -78,6 +81,8 @@ export interface Store extends GameData {
   lightFire(): void;
   cookOne(): void;
   upgradeTent(): void;
+  buildCookingStation(): void;
+  buildBookshelf(): void;
   equipItem(charId: string, itemId: string): void;
   acceptArrival(id: string): void;
   declineArrival(id: string): void;
@@ -109,9 +114,10 @@ export function initialData(): GameData {
       level: 1,
       hasCabin: false,
       fireLit: false,
-      buildProgress: 0,
       alarmUntil: 0,
       cabinBuiltAt: null,
+      cookingStation: false,
+      bookshelf: false,
     },
     resources: { wood: 0, berries: 0, mushrooms: 0, squirrelMeat: 0, cookedSquirrel: 0, stone: 0 },
     ownedItems: [],
@@ -158,6 +164,15 @@ function dataSlice(s: Store): GameData {
 
 export const areaName = (d: Pick<GameData, 'areas'>, areaId: AreaId): string =>
   d.areas[areaId]?.discovered ? AREAS[areaId].name : 'Unknown ground';
+
+/** Building XP for every hand resting at camp when a construction completes. */
+function grantConstructionXp(d: GameData, events: NewsItem[]): void {
+  for (const c of d.roster) {
+    if (c.status === 'available' && !c.task) {
+      E.gainSkill(d, c, 'building', CONSTRUCT_BUILDING_XP, events);
+    }
+  }
+}
 
 export const useGame = create<Store>()(
   persist(
@@ -446,12 +461,27 @@ export const useGame = create<Store>()(
         const c = d.roster.find((x) => x.id === charId);
         if (!c || c.status !== 'available') return;
         if ((c.task?.type ?? null) === task) return;
+        if (task) {
+          const slots = E.slotCounts(d.base);
+          const limit = slots[task] ?? 0;
+          const taken = E.dutyAssignees(d.roster, task).filter((x) => x.id !== c.id).length;
+          if (limit <= 0) {
+            get().toast(`${TASK_META[task].name} duty is locked.`);
+            return;
+          }
+          if (taken >= limit) {
+            get().toast(`All ${TASK_META[task].name} slots are taken.`);
+            return;
+          }
+        }
         c.task = task ? { type: task, startedAt: d.gameTime, ticks: 0 } : null;
         E.pushNews(
           d,
           events,
           'task',
-          task ? `${c.name} is now on ${TASK_META[task].name.toLowerCase()} duty.` : `${c.name} is idle.`,
+          task
+            ? `${c.name} takes up ${TASK_META[task].name.toLowerCase()} duty.`
+            : `${c.name} rests by the fire.`,
           { characterId: c.id },
         );
         d.wallTime = Date.now();
@@ -501,8 +531,12 @@ export const useGame = create<Store>()(
         const st = get();
         if (st.phase !== 'playing') return;
         const d = E.cloneData(st);
+        if (!d.base.cookingStation) {
+          get().toast('Build a Cooking Station first.');
+          return;
+        }
         if (!d.base.fireLit) {
-          get().toast('Light the fire first.');
+          get().toast('Light the tent fire first.');
           return;
         }
         if (d.resources.squirrelMeat < 1) {
@@ -512,7 +546,7 @@ export const useGame = create<Store>()(
         const events: NewsItem[] = [];
         d.resources.squirrelMeat -= 1;
         d.resources.cookedSquirrel += 1;
-        E.pushNews(d, events, 'cook', 'You cooked a squirrel over the fire inside the tent.');
+        E.pushNews(d, events, 'cook', 'You cooked a squirrel at the Cooking Station.');
         E.tOnCooked(d);
         d.wallTime = Date.now();
         set({ ...d, news: E.mergeNews(events, d.news) });
@@ -531,16 +565,16 @@ export const useGame = create<Store>()(
         const events: NewsItem[] = [];
         d.resources.wood -= cost;
         d.base.hasCabin = true;
-        d.base.buildProgress = 0;
         d.base.level = 2;
         d.base.cabinBuiltAt = d.gameTime;
         E.pushNews(
           d,
           events,
           'build',
-          'The tent is gone; a one-room cabin stands in its place. Base level 2 — one idle hand now rests deeply by the fire.',
+          'The tent is gone; a one-room cabin stands in its place. Base level 2 — room for 6 hands, deeper rest by the fire for one resting hand, and a Bookshelf can now be built from Construct.',
         );
         for (const c of d.roster) c.mood = E.clamp(c.mood + 8, 0, 100);
+        grantConstructionXp(d, events);
         E.tOnCabinBuilt(d);
         if (d.arrivalTimer.nextAt == null && d.arrivalTimer.spawned === 0) {
           d.arrivalTimer.nextAt = d.gameTime + 60_000;
@@ -552,6 +586,60 @@ export const useGame = create<Store>()(
           news: E.mergeNews(events, d.news),
           ui: { ...ui, selectedBuilding: ui.selectedBuilding === 'tent' ? 'cabin' : ui.selectedBuilding },
         });
+      },
+
+      buildCookingStation: () => {
+        const st = get();
+        if (st.phase !== 'playing') return;
+        const d = E.cloneData(st);
+        if (d.base.cookingStation) return;
+        const { cost } = E.cookingStationCost(d);
+        if (d.resources.wood < cost) {
+          get().toast(`The Cooking Station needs ${cost} wood.`);
+          return;
+        }
+        const events: NewsItem[] = [];
+        d.resources.wood -= cost;
+        d.base.cookingStation = true;
+        E.pushNews(
+          d,
+          events,
+          'build',
+          'A Cooking Station now stands beside the tent. Cooking is unlocked — the Cook duty has a slot, and raw squirrel can be cooked over the fire.',
+        );
+        for (const c of d.roster) c.mood = E.clamp(c.mood + 3, 0, 100);
+        grantConstructionXp(d, events);
+        E.tOnStationBuilt(d);
+        d.wallTime = Date.now();
+        set({ ...d, news: E.mergeNews(events, d.news) });
+      },
+
+      buildBookshelf: () => {
+        const st = get();
+        if (st.phase !== 'playing') return;
+        const d = E.cloneData(st);
+        if (d.base.bookshelf) return;
+        if (!d.base.hasCabin) {
+          get().toast('A Bookshelf needs a cabin wall first.');
+          return;
+        }
+        const { cost } = E.bookshelfCost(d);
+        if (d.resources.wood < cost) {
+          get().toast(`The Bookshelf needs ${cost} wood.`);
+          return;
+        }
+        const events: NewsItem[] = [];
+        d.resources.wood -= cost;
+        d.base.bookshelf = true;
+        E.pushNews(
+          d,
+          events,
+          'build',
+          'A plank Bookshelf now leans against the cabin. Learning is unlocked — the Learn duty has a slot.',
+        );
+        grantConstructionXp(d, events);
+        d.wallTime = Date.now();
+        set({ ...d, news: E.mergeNews(events, d.news) });
       },
 
       equipItem: (charId, itemId) => {
@@ -577,6 +665,13 @@ export const useGame = create<Store>()(
         const st = get();
         if (st.phase !== 'playing') return;
         const d = E.cloneData(st);
+        const capacity = E.housingCapacity(d.base.hasCabin);
+        if (d.roster.length >= capacity) {
+          get().toast(
+            `The ${E.shelterName(d.base.hasCabin)} is full — ${capacity} hands is the limit.`,
+          );
+          return;
+        }
         const i = d.arrivals.findIndex((c) => c.id === id);
         if (i < 0) return;
         const events: NewsItem[] = [];
@@ -650,21 +745,40 @@ export const useGame = create<Store>()(
     }),
     {
       name: 'gather-save-v1',
-      version: 2,
+      version: 3,
       migrate: (persisted) => persisted as Store,
       partialize: (s) => dataSlice(s),
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<GameData> & {
           settings?: { reduceMotion?: boolean };
+          base?: Partial<GameData['base']> & { buildProgress?: number };
         };
+        const pb = (p.base ?? {}) as Partial<GameData['base']> & { buildProgress?: number };
+        const base: GameData['base'] = {
+          level: typeof pb.level === 'number' ? pb.level : current.base.level,
+          hasCabin: !!pb.hasCabin,
+          fireLit: !!pb.fireLit,
+          alarmUntil: typeof pb.alarmUntil === 'number' ? pb.alarmUntil : 0,
+          cabinBuiltAt: typeof pb.cabinBuiltAt === 'number' ? pb.cabinBuiltAt : null,
+          cookingStation: !!pb.cookingStation,
+          bookshelf: !!pb.bookshelf,
+        };
+        // Older saves may have hands on duties that no longer exist (build/farm/rest) → resting.
+        const validTasks = new Set<string>(['guard', 'cook', 'learn']);
+        const sanitize = <T extends { task: GameData['roster'][number]['task'] }>(c: T): T =>
+          c.task && !validTasks.has(c.task.type) ? { ...c, task: null } : c;
+        const tutorial = { ...current.tutorial, ...(p.tutorial ?? {}) } as GameData['tutorial'];
+        if (tutorial.step === 'cook' && !base.cookingStation) tutorial.step = 'construct';
         return {
           ...current,
           ...p,
           settings: { reduceMotion: !!(p.settings && p.settings.reduceMotion) },
-          base: { ...current.base, ...(p.base ?? {}) },
+          base,
+          roster: (p.roster ?? current.roster).map(sanitize),
+          arrivals: (p.arrivals ?? current.arrivals).map(sanitize),
           resources: { ...current.resources, ...(p.resources ?? {}) },
           areas: { ...current.areas, ...(p.areas ?? {}) },
-          tutorial: { ...current.tutorial, ...(p.tutorial ?? {}) },
+          tutorial,
           arrivalTimer: { ...current.arrivalTimer, ...(p.arrivalTimer ?? {}) },
           raid: { ...current.raid, ...(p.raid ?? {}) },
           counters: { ...current.counters, ...(p.counters ?? {}) },

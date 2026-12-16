@@ -2,23 +2,20 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AREAS,
   AREA_LIST,
-  FOOD_MIN_MINUTES,
   MAX_PARTY,
   QUEST_MAX_MINUTES,
   QUEST_MIN_MINUTES,
   RESOURCES,
   RUSH_QUEST_COST,
-  RUSH_TASK_COST,
   SKILL_META,
-  TASK_IDS,
-  TASK_META,
   rushCostLabel,
 } from '../game/data';
 import * as E from '../game/engine';
 import { useGame } from '../game/store';
-import type { AreaId, Character, Quest, ResourceId, SkillId, TaskType, TasksTab } from '../game/types';
+import type { AreaId, Character, Quest, ResourceId, SkillId, TasksTab } from '../game/types';
 import { Avatar } from './Avatar';
 import { Bar } from './common';
+import { DutyBoard } from './DutyBoard';
 import { TutorialCard } from './TutorialCard';
 import { UiIcon } from './UiIcon';
 
@@ -262,54 +259,8 @@ function QuestTab() {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Base tab — assign camp work to everyone at home                    */
+/*  Base tab — drag hands from the roster into duty slots              */
 /* ------------------------------------------------------------------ */
-
-function CampTaskRow({ c }: { c: Character }) {
-  const setCampTask = useGame((s) => s.setCampTask);
-  const hurryTask = useGame((s) => s.hurryTask);
-  const cost = c.task ? RUSH_TASK_COST[c.task.type] : null;
-  return (
-    <div className="camp-task-row">
-      <Avatar name={c.name} palette={c.palette} size={40} />
-      <div className="ctr-main">
-        <div className="ctr-top">
-          <span className="ctr-name">{c.name}</span>
-          <span className="ctr-lvl">Lv {c.level}</span>
-        </div>
-        <div className="ctr-controls">
-          <select
-            className="task-select"
-            value={c.task?.type ?? ''}
-            onChange={(e) => setCampTask(c.id, (e.target.value || null) as TaskType | null)}
-            aria-label={`Task for ${c.name}`}
-          >
-            <option value="">Idle</option>
-            {TASK_IDS.map((t) => (
-              <option key={t} value={t}>
-                {TASK_META[t].name}
-              </option>
-            ))}
-          </select>
-          <button
-            className="btn ghost small hurry-btn"
-            disabled={!c.task}
-            onClick={() => hurryTask(c.id)}
-            title="Instantly finish one batch of this work"
-          >
-            <UiIcon name="bolt" size={13} />
-            Hurry{cost ? ` — ${rushCostLabel(cost)}` : ''}
-          </button>
-        </div>
-        <p className="ctr-effect">
-          {c.task
-            ? TASK_META[c.task.type].effect
-            : 'Idle hands wander the clearing and slowly recover stamina.'}
-        </p>
-      </div>
-    </div>
-  );
-}
 
 function BaseTab() {
   const roster = useGame((s) => s.roster);
@@ -334,20 +285,7 @@ function BaseTab() {
           </span>
         )}
       </div>
-      {inCamp.length === 0 ? (
-        <p className="empty-note">Everyone is away on a quest — the camp stands empty.</p>
-      ) : (
-        <div className="camp-task-list">
-          {inCamp.map((c) => (
-            <CampTaskRow key={c.id} c={c} />
-          ))}
-        </div>
-      )}
-      <p className="field-note">
-        Pick work for each hand. “Hurry” instantly finishes one batch of their current task — free
-        for now. A quest must run longer than {FOOD_MIN_MINUTES - 1} minutes before anyone thinks to
-        look for food.
-      </p>
+      <DutyBoard />
     </>
   );
 }

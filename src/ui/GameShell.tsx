@@ -6,6 +6,7 @@ import { ArticleModal } from './ArticleModal';
 import { BaseView } from './base/BaseView';
 import { CharacterModal } from './CharacterModal';
 import { CharactersView } from './CharactersView';
+import { ConstructView } from './ConstructView';
 import { MapPickerModal } from './MapPickerModal';
 import { NewsView } from './NewsView';
 import { PrefsModal } from './PrefsModal';
@@ -20,6 +21,7 @@ const DOCK: { view: ViewId; label: string; icon: string }[] = [
   { view: 'base', label: 'Base', icon: 'tent' },
   { view: 'characters', label: 'Characters', icon: 'people' },
   { view: 'tasks', label: 'Tasks', icon: 'scroll' },
+  { view: 'construct', label: 'Construct', icon: 'build' },
   { view: 'resources', label: 'Resources', icon: 'crate' },
   { view: 'map', label: 'Map', icon: 'map' },
   { view: 'news', label: 'News', icon: 'news' },
@@ -28,6 +30,7 @@ const DOCK: { view: ViewId; label: string; icon: string }[] = [
 const SHEETS: Record<Exclude<ViewId, 'base'>, { title: string; icon: string }> = {
   characters: { title: 'The Hands', icon: 'people' },
   tasks: { title: 'Tasks', icon: 'scroll' },
+  construct: { title: 'Construct', icon: 'build' },
   resources: { title: 'Stores', icon: 'crate' },
   map: { title: 'The Woods', icon: 'map' },
   news: { title: 'Camp Chronicle', icon: 'news' },
@@ -133,6 +136,7 @@ function ViewSheet({ view, onClose }: { view: Exclude<ViewId, 'base'>; onClose: 
         <div className="sheet-body">
           {view === 'characters' && <CharactersView />}
           {view === 'tasks' && <TasksView />}
+          {view === 'construct' && <ConstructView />}
           {view === 'resources' && <ResourcesView />}
           {view === 'map' && <WorldMapView />}
           {view === 'news' && <NewsView />}

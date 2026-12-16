@@ -22,14 +22,13 @@ const iso = (c: number, r: number) => ({ x: (c - r) * (TW / 2), y: (c + r) * (TH
 const POS = {
   tent: { c: 2.35, r: 1.85 },
   entry: { c: 4.65, r: 1.5 },
+  station: { c: 3.55, r: 2.35 },
+  bookshelf: { c: 0.72, r: 2.75 },
 };
 
 const SPOTS: Record<Exclude<TaskType, 'guard'>, { c: number; r: number }> = {
-  farm: { c: 1.3, r: 3.45 },
-  cook: { c: 3.55, r: 2.5 },
-  build: { c: 2.95, r: 2.55 },
-  learn: { c: 1.4, r: 2.55 },
-  rest: { c: 2.05, r: 2.8 },
+  cook: { c: 3.95, r: 2.62 },
+  learn: { c: 1.12, r: 2.98 },
 };
 
 const PATROL = [
@@ -122,6 +121,10 @@ export class BaseScene {
   private smokeAcc = 0;
 
   private hasCabin = false;
+  private hasStation = false;
+  private hasShelf = false;
+  private stationNode: Container | null = null;
+  private shelfNode: Container | null = null;
   private fireLit = false;
   private reduceMotion = false;
   private selected: BuildingKind | null = null;
@@ -302,6 +305,7 @@ export class BaseScene {
     this.drawGround();
     this.buildAtmosphere();
     this.rebuildHome(true);
+    this.buildProps();
     this.buildGlow();
 
     this.marker = new Graphics();
@@ -411,6 +415,39 @@ export class BaseScene {
     if (!silent) this.updateMarker();
   }
 
+  /** Constructible props: cooking station and bookshelf (hidden until built). */
+  private buildProps(): void {
+    const stationPos = iso(POS.station.c, POS.station.r);
+    const station = new Container();
+    station.x = stationPos.x;
+    station.y = stationPos.y;
+    station.zIndex = stationPos.y;
+    const sShadow = new Graphics();
+    sShadow.ellipse(0, -2, 11, 3.6).fill({ color: 0x020403, alpha: 0.5 });
+    station.addChild(sShadow);
+    const sSpr = new Sprite(this.textures.cookingStation[0]);
+    sSpr.anchor.set(0.5, 1);
+    station.addChild(sSpr);
+    station.visible = false;
+    this.entityLayer.addChild(station);
+    this.stationNode = station;
+
+    const shelfPos = iso(POS.bookshelf.c, POS.bookshelf.r);
+    const shelf = new Container();
+    shelf.x = shelfPos.x;
+    shelf.y = shelfPos.y;
+    shelf.zIndex = shelfPos.y;
+    const bShadow = new Graphics();
+    bShadow.ellipse(0, -1, 8, 2.2).fill({ color: 0x020403, alpha: 0.5 });
+    shelf.addChild(bShadow);
+    const bSpr = new Sprite(this.textures.bookshelf[0]);
+    bSpr.anchor.set(0.5, 1);
+    shelf.addChild(bSpr);
+    shelf.visible = false;
+    this.entityLayer.addChild(shelf);
+    this.shelfNode = shelf;
+  }
+
   private positionGlow(): void {
     const home = iso(POS.tent.c, POS.tent.r);
     this.glow.x = home.x + FX.fireGlow.dx;
@@ -446,6 +483,16 @@ export class BaseScene {
     if (base.hasCabin !== this.hasCabin) {
       this.hasCabin = base.hasCabin;
       this.rebuildHome();
+    }
+    if (base.cookingStation !== this.hasStation) {
+      this.hasStation = base.cookingStation;
+      if (this.stationNode) this.stationNode.visible = this.hasStation;
+      this.updateMarker();
+    }
+    if (base.bookshelf !== this.hasShelf) {
+      this.hasShelf = base.bookshelf;
+      if (this.shelfNode) this.shelfNode.visible = this.hasShelf;
+      this.updateMarker();
     }
     if (base.fireLit !== this.fireLit) {
       this.fireLit = base.fireLit;
@@ -486,7 +533,11 @@ export class BaseScene {
       return;
     }
     const h = iso(POS.tent.c, POS.tent.r);
-    const p = { x: h.x, y: h.y - (this.hasCabin ? 62 : 44) };
+    const st = iso(POS.station.c, POS.station.r);
+    const sh = iso(POS.bookshelf.c, POS.bookshelf.r);
+    let p = { x: h.x, y: h.y - (this.hasCabin ? 62 : 44) };
+    if (sel === 'cookingStation') p = { x: st.x, y: st.y - 28 };
+    else if (sel === 'bookshelf') p = { x: sh.x, y: sh.y - 28 };
     this.markerBaseY = p.y;
     this.marker.x = p.x;
     this.marker.y = p.y;
@@ -891,6 +942,20 @@ export class BaseScene {
     if (best) {
       this.cbs.onSelectCharacter(best.id);
       return;
+    }
+    if (this.hasStation) {
+      const st = iso(POS.station.c, POS.station.r);
+      if (Math.abs(p.x - st.x) <= 13 && p.y >= st.y - 23 && p.y <= st.y + 3) {
+        this.cbs.onSelectBuilding('cookingStation');
+        return;
+      }
+    }
+    if (this.hasShelf) {
+      const sh = iso(POS.bookshelf.c, POS.bookshelf.r);
+      if (Math.abs(p.x - sh.x) <= 10 && p.y >= sh.y - 24 && p.y <= sh.y + 3) {
+        this.cbs.onSelectBuilding('bookshelf');
+        return;
+      }
     }
     const home = iso(POS.tent.c, POS.tent.r);
     if (this.hasCabin) {

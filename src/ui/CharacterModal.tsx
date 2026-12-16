@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { ITEMS, SKILL_IDS, SKILL_META, STAT_LIST, TASK_IDS, TASK_META } from '../game/data';
+import { ITEMS, SKILL_IDS, SKILL_META, STAT_LIST, TASK_META } from '../game/data';
 import * as E from '../game/engine';
 import { useGame } from '../game/store';
-import type { Character, ItemId, SkillId, TaskType } from '../game/types';
+import type { Character, ItemId, SkillId } from '../game/types';
 import { Avatar } from './Avatar';
 import { Bar, Modal } from './common';
 import { UiIcon } from './UiIcon';
@@ -83,9 +83,9 @@ export function CharacterModal({ id }: { id: string }) {
   const arrivalChar = useGame((s) => s.arrivals.find((x) => x.id === id));
   const owned = useGame((s) => s.ownedItems);
   const rosterLen = useGame((s) => s.roster.length);
+  const hasCabin = useGame((s) => s.base.hasCabin);
   const closeModal = useGame((s) => s.closeModal);
   const equipItem = useGame((s) => s.equipItem);
-  const setCampTask = useGame((s) => s.setCampTask);
   const castOut = useGame((s) => s.castOut);
   const acceptArrival = useGame((s) => s.acceptArrival);
   const declineArrival = useGame((s) => s.declineArrival);
@@ -94,6 +94,8 @@ export function CharacterModal({ id }: { id: string }) {
   const c = rosterChar ?? arrivalChar;
   if (!c) return null;
   const isArrival = !rosterChar;
+  const capacity = E.housingCapacity(hasCabin);
+  const full = rosterLen >= capacity;
 
   // Stranger sheet: full stats stay hidden until they choose to stay in camp.
   if (isArrival) {
@@ -134,6 +136,7 @@ export function CharacterModal({ id }: { id: string }) {
         <div className="arrival-actions modal-arrival-actions">
           <button
             className="btn primary"
+            disabled={full}
             onClick={() => {
               acceptArrival(c.id);
               closeModal();
@@ -151,6 +154,12 @@ export function CharacterModal({ id }: { id: string }) {
             Turn away
           </button>
         </div>
+        {full && (
+          <p className="field-note">
+            The {E.shelterName(hasCabin)} is full — {rosterLen}/{capacity} hands. Raise a cabin (or
+            cast someone out) to make room.
+          </p>
+        )}
       </Modal>
     );
   }
@@ -259,37 +268,34 @@ export function CharacterModal({ id }: { id: string }) {
       </section>
 
       <section className="char-section">
-        <h3 className="char-h3">Assign work</h3>
-        {questing ? (
-          <p className="empty-note">They are away on a quest — assign camp work when they return.</p>
-        ) : (
-          <>
-            <div className="task-grid">
-              <button
-                className={`task-btn ${task === null ? 'active' : ''}`}
-                onClick={() => setCampTask(c.id, null)}
-              >
-                <UiIcon name="idle" size={16} />
-                <span>Idle</span>
-              </button>
-              {TASK_IDS.map((t: TaskType) => (
-                <button
-                  key={t}
-                  className={`task-btn ${task === t ? 'active' : ''}`}
-                  onClick={() => setCampTask(c.id, t)}
-                >
-                  <UiIcon name={TASK_META[t].icon} size={16} />
-                  <span>{TASK_META[t].name}</span>
-                </button>
-              ))}
-            </div>
-            <p className="task-hint">
-              {task
-                ? TASK_META[task].effect
-                : 'Idle hands wander the clearing and slowly recover stamina.'}
-            </p>
-          </>
-        )}
+        <h3 className="char-h3">Duty</h3>
+        <div className="duty-sheet-row">
+          <div className="duty-sheet-text">
+            <span className="duty-sheet-val">
+              {questing ? 'Away on a quest' : task ? TASK_META[task].name : 'Resting by the fire'}
+            </span>
+            <span className="duty-sheet-sub">
+              {questing
+                ? 'Assign camp work when they return.'
+                : task
+                  ? TASK_META[task].effect
+                  : 'Unassigned hands rest and slowly recover stamina.'}
+            </span>
+          </div>
+          {!questing && (
+            <button
+              className="btn small"
+              onClick={() => {
+                closeModal();
+                const st = useGame.getState();
+                st.setView('tasks');
+                st.setTasksTab('base');
+              }}
+            >
+              Assign work →
+            </button>
+          )}
+        </div>
       </section>
 
       <section className="char-section">

@@ -66,6 +66,12 @@ export function ResourcesView() {
             <span className="cf-lbl">Defense</span>
             <span className="cf-val">{Math.round(defense)}</span>
           </div>
+          <div className="camp-fact">
+            <span className="cf-lbl">Room</span>
+            <span className="cf-val">
+              {roster.length} / {E.housingCapacity(base.hasCabin)} hands
+            </span>
+          </div>
           {base.hasCabin && (
             <div className="camp-fact wide">
               <span className="cf-lbl">Cabin rest</span>
@@ -87,7 +93,7 @@ export function ResourcesView() {
           </button>
           <button
             className="btn"
-            disabled={!base.fireLit || resources.squirrelMeat < 1}
+            disabled={!base.fireLit || !base.cookingStation || resources.squirrelMeat < 1}
             onClick={cookOne}
           >
             <UiIcon name="cooked" size={16} />
@@ -96,6 +102,14 @@ export function ResourcesView() {
         </div>
         {!base.fireLit && resources.wood < FIRE_WOOD_COST && (
           <p className="field-note">You need {FIRE_WOOD_COST} wood to light the fire inside the tent.</p>
+        )}
+        {!base.cookingStation && (
+          <p className="field-note">
+            Cooking needs a Cooking Station — build one from the Construct tab.
+          </p>
+        )}
+        {base.cookingStation && !base.fireLit && (
+          <p className="field-note">Light the tent fire to cook at the Cooking Station.</p>
         )}
         {resources.stone === 0 && (
           <p className="field-note">

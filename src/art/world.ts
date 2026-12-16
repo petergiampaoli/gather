@@ -1,5 +1,5 @@
 import type { CharacterPalette } from '../game/types';
-import { MASTER_PALETTE, Px, shiftRows, type Grid, type Palette } from './pixel';
+import { MASTER_PALETTE, Px, seeded, shiftRows, type Grid, type Palette } from './pixel';
 
 export interface WorldSpriteDef {
   frames: string[][];
@@ -196,9 +196,127 @@ function buildCabin(): string[] {
   return p.toGrid();
 }
 
+function buildCookingStation(): string[] {
+  const W = 26;
+  const H = 23;
+  const p = new Px(W, H);
+  // ground shadow
+  p.ellipse(13, 21, 11, 2.2, '0');
+  // stone hearth ring
+  p.ellipse(13, 19.6, 8.6, 3.1, 'm');
+  p.ellipse(13, 19.2, 6.8, 2.3, 'k');
+  p.ellipse(13, 19.0, 4.6, 1.5, '0');
+  for (const [x, y] of [
+    [5, 19],
+    [9, 21],
+    [15, 21],
+    [20, 19],
+    [7, 17],
+  ] as const) {
+    p.set(x, y, 'l');
+  }
+  // logs and embers in the pit
+  for (let i = 0; i < 9; i++) p.set(8 + i, 18 - Math.round(i * 0.3), i % 3 === 0 ? '8' : '7');
+  p.set(11, 18, 'g');
+  p.set(13, 19, 'g');
+  p.set(14, 18, 'f');
+  // tripod legs
+  for (let y = 4; y <= 18; y++) {
+    const f = (y - 4) / 14;
+    const ch = y % 2 ? '7' : '8';
+    p.set(Math.round(13 - 10 * f), y, ch);
+    p.set(Math.round(13 + 10 * f), y, ch);
+  }
+  // top knot + chain
+  p.set(12, 3, '8');
+  p.set(13, 3, '8');
+  p.set(14, 3, '8');
+  p.set(13, 2, '9');
+  p.set(13, 4, 'j');
+  p.set(13, 5, 'j');
+  // hanging iron pot
+  for (let y = 6; y <= 13; y++) {
+    const f = (y - 6) / 7;
+    const hw = Math.round(2 + 3.4 * Math.sin(Math.min(1, f * 1.25 + 0.12) * Math.PI * 0.62));
+    for (let x = 13 - hw; x <= 13 + hw; x++) {
+      let ch = 'j';
+      if (y === 7) ch = 'l';
+      else if (y === 8) ch = 'j';
+      else if (x === 13 - hw || x === 13 + hw) ch = '0';
+      else if (y >= 11) ch = 'm';
+      else if (x === 12 && y === 9) ch = 'k';
+      p.set(x, y, ch);
+    }
+  }
+  // pot rim + handles
+  p.hline(9, 17, 7, 'k');
+  p.set(7, 9, 'k');
+  p.set(7, 10, 'j');
+  p.set(19, 9, 'k');
+  p.set(19, 10, 'j');
+  // steam wisps
+  p.set(9, 5, 'p');
+  p.set(8, 3, 'o');
+  p.set(17, 4, 'p');
+  p.set(18, 2, 'o');
+  return p.toGrid();
+}
+
+function buildBookshelf(): string[] {
+  const W = 18;
+  const H = 24;
+  const p = new Px(W, H);
+  const rand = seeded(41);
+  // ground shadow
+  p.ellipse(9, 22.6, 8, 1.6, '0');
+  // dark back panel
+  for (let y = 4; y <= 21; y++) for (let x = 4; x <= 13; x++) p.set(x, y, '1');
+  // side posts
+  for (let y = 2; y <= 22; y++) {
+    p.set(2, y, '6');
+    p.set(3, y, '7');
+    p.set(14, y, '8');
+    p.set(15, y, '6');
+  }
+  // top and bottom boards
+  for (let x = 1; x <= 16; x++) {
+    p.set(x, 1, '0');
+    p.set(x, 2, '8');
+    p.set(x, 3, '7');
+    p.set(x, 21, '7');
+    p.set(x, 22, '6');
+  }
+  // shelves
+  for (const sy of [9, 15, 20]) {
+    p.hline(4, 13, sy, '9');
+    p.hline(4, 13, sy + 1, '6');
+  }
+  // book spines
+  const cols = ['f', 'e', 'x', '4', '5', 'u', 'w', '9', 'p', 'g', 'c', 'h'];
+  for (const [y0, y1] of [
+    [4, 8],
+    [10, 14],
+    [16, 19],
+  ] as const) {
+    let x = 4;
+    while (x <= 13) {
+      const wB = 1 + Math.floor(rand() * 2);
+      const top = y0 + (rand() < 0.35 ? 1 : 0);
+      const ch = cols[Math.floor(rand() * cols.length)];
+      for (let xx = x; xx < x + wB && xx <= 13; xx++) {
+        for (let yy = top; yy <= y1; yy++) p.set(xx, yy, ch);
+      }
+      x += wB + (rand() < 0.22 ? 1 : 0);
+    }
+  }
+  return p.toGrid();
+}
+
 export const WORLD: Record<string, WorldSpriteDef> = {
   tent: { frames: [buildTent()], palette: MASTER_PALETTE },
   cabin: { frames: [buildCabin()], palette: MASTER_PALETTE },
+  cookingStation: { frames: [buildCookingStation()], palette: MASTER_PALETTE },
+  bookshelf: { frames: [buildBookshelf()], palette: MASTER_PALETTE },
 };
 
 /** FX anchor points, in sprite-local pixels relative to the bottom-center anchor of the tent/cabin. */

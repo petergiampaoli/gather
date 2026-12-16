@@ -1,40 +1,27 @@
-import { CABIN_BASE_COST, FIRE_WOOD_COST } from '../game/data';
+import { FIRE_WOOD_COST } from '../game/data';
 import * as E from '../game/engine';
 import { useGame } from '../game/store';
 import { UiIcon } from './UiIcon';
 
 export function BuildingPanel() {
   const s = useGame((st) => st);
-  const kind = s.ui.selectedBuilding;
-  if (!kind) return null;
+  const selected = s.ui.selectedBuilding;
+  if (!selected) return null;
 
   const close = () => s.selectBuilding(null);
   const wood = s.resources.wood;
   const raw = s.resources.squirrelMeat;
   const fireLit = s.base.fireLit;
+  const effective = selected === 'tent' && s.base.hasCabin ? 'cabin' : selected;
 
-  const isCabin = kind === 'cabin' || s.base.hasCabin;
-
-  // Fire & cooking live inside the tent / cabin now that the campfire sprite is gone.
-  const fireSection = (
+  // fire section for the shelter (lighting only — cooking lives at the Cooking Station)
+  const shelterFire = (
     <div className="bp-fire">
       <div className="bp-sub">
         <UiIcon name="fire" size={16} />
         <span>{fireLit ? 'The fire is burning inside.' : 'It is cold and dark.'}</span>
       </div>
-      {fireLit ? (
-        <>
-          <button className="btn primary" disabled={raw < 1} onClick={() => s.cookOne()}>
-            {raw >= 1 ? 'Cook squirrel — 1 raw' : 'Nothing raw to cook'}
-          </button>
-          {raw < 1 && (
-            <p className="field-note">
-              Quests longer than 5 minutes can bring back squirrel meat. Assign a Cook so the fire works
-              while you are away.
-            </p>
-          )}
-        </>
-      ) : (
+      {!fireLit ? (
         <>
           <button
             className="btn primary"
@@ -49,68 +36,116 @@ export function BuildingPanel() {
             <p className="field-note">Send a quest to bring back more wood.</p>
           )}
         </>
+      ) : (
+        <p className="field-note">
+          {s.base.cookingStation
+            ? 'Warmth and light. Cook at the Cooking Station beside the tent.'
+            : 'Warmth and light. Build a Cooking Station from Construct to cook.'}
+        </p>
       )}
     </div>
   );
 
-  let body: React.ReactNode;
-  let desc: string;
-  let title: string;
-  let icon: string;
+  let icon = 'tent';
+  let title = 'Tent';
+  let desc = '';
+  let body: React.ReactNode = null;
 
-  if (!isCabin) {
-    const c = E.cabinCost(s);
-    const can = wood >= c.cost;
+  if (effective === 'tent') {
     icon = 'tent';
     title = 'Tent';
-    desc = 'Canvas, pine poles, and stubbornness. The only thing between you and the dark.';
-    const parts = [`Base cost ${CABIN_BASE_COST}`];
-    if (c.skillSaved > 0) parts.push(`building skill −${c.skillSaved}`);
-    if (c.progress > 0) parts.push(`build duty −${c.progress}`);
+    desc =
+      'Canvas, pine poles, and stubbornness. The only thing between you and the dark. Room for 3 hands.';
     body = (
       <>
-        {fireSection}
+        {shelterFire}
         <div className="bp-upgrade">
           <div className="bp-upgrade-name">
             <UiIcon name="build" size={16} />
-            <span>One-room cabin · Base Lv {s.base.level + 1}</span>
+            <span>Construct</span>
           </div>
           <p className="bp-desc">
-            Log walls and a real door. Shelter for one idle hand — they recover stamina far faster by
-            the fire (defense 12 instead of 4).
+            Raise a one-room cabin, or build a Cooking Station — both live in the Construct tab.
           </p>
-          <div className="bp-cost">
-            <span className={can ? '' : 'short'}>{c.cost} wood</span>
-            <span className="bp-cost-note">
-              ({parts.join(' · ')} · you have {wood})
-            </span>
-          </div>
-          <button className="btn primary" disabled={!can} onClick={() => s.upgradeTent()}>
-            {can ? `Raise the cabin — ${c.cost} wood` : `Needs ${c.cost} wood — you have ${wood}`}
+          <button
+            className="btn"
+            onClick={() => {
+              s.selectBuilding(null);
+              s.setView('construct');
+            }}
+          >
+            Open Construct
           </button>
-          {!can && (
-            <p className="field-note">
-              Send a longer quest for more wood. Build duty also shaves the price.
-            </p>
-          )}
         </div>
       </>
     );
-  } else {
+  } else if (effective === 'cabin') {
     const restfulId = E.cabinRestfulCharId(s);
     const restful = s.roster.find((c) => c.id === restfulId);
     icon = 'tent';
     title = 'One-Room Cabin';
     desc =
-      'Log walls, a warm window, a real door. One idle hand at camp recovers stamina quickly here, and the walls make raids far less likely to succeed (defense 12).';
+      'Log walls, a warm window, a real door. Room for 6 hands; one resting hand recovers stamina quickly by the fire, and the walls make raids far less likely to succeed (defense 12).';
     body = (
       <>
         <p className="bp-status">
           {restful
             ? `${restful.name} is resting deeply by the fire.`
-            : 'Leave one hand idle and they will recover stamina fast by the fire.'}
+            : 'Leave one hand resting and they will recover stamina fast by the fire.'}
         </p>
-        {fireSection}
+        {shelterFire}
+      </>
+    );
+  } else if (effective === 'cookingStation') {
+    icon = 'cook';
+    title = 'Cooking Station';
+    desc =
+      'A tripod and a hanging iron pot over a stone hearth. Raw squirrel becomes food here — as long as the tent fire is burning.';
+    const canCook = fireLit && raw >= 1;
+    body = (
+      <>
+        {!fireLit ? (
+          <>
+            <p className="field-note bp-lead">The pot is cold. The tent fire must be lit to cook.</p>
+            <button
+              className="btn primary"
+              disabled={wood < FIRE_WOOD_COST}
+              onClick={() => s.lightFire()}
+            >
+              {wood >= FIRE_WOOD_COST
+                ? `Light the tent fire — ${FIRE_WOOD_COST} wood`
+                : `Needs ${FIRE_WOOD_COST} wood — you have ${wood}`}
+            </button>
+          </>
+        ) : (
+          <>
+            <button className="btn primary" disabled={!canCook} onClick={() => s.cookOne()}>
+              {canCook ? 'Cook squirrel — 1 raw' : 'Nothing raw to cook'}
+            </button>
+            {!canCook && (
+              <p className="field-note">
+                Quests longer than 5 minutes can bring back squirrel meat. Assign a Cook on the duty
+                board so the station works while you are away.
+              </p>
+            )}
+          </>
+        )}
+      </>
+    );
+  } else {
+    const learnSlots = E.slotCounts(s.base).learn;
+    icon = 'learn';
+    title = 'Bookshelf';
+    desc =
+      'A plank shelf of scavenged books. Whoever studies here earns character XP over time.';
+    body = (
+      <>
+        <p className="bp-status">
+          Learn duty unlocked — {learnSlots} slot{learnSlots === 1 ? '' : 's'}.
+        </p>
+        <p className="field-note">
+          Assign a hand to Learn from the duty board in Tasks → Base.
+        </p>
       </>
     );
   }

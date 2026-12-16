@@ -4,7 +4,7 @@ export type ResourceId = 'wood' | 'berries' | 'mushrooms' | 'squirrelMeat' | 'co
 export type ItemId = 'tunic' | 'cloak' | 'vest' | 'hatchet' | 'knife' | 'staff' | 'pickaxe';
 export type ClothingId = 'tunic' | 'cloak' | 'vest';
 export type ToolId = 'hatchet' | 'knife' | 'staff' | 'pickaxe';
-export type TaskType = 'guard' | 'farm' | 'cook' | 'build' | 'learn' | 'rest';
+export type TaskType = 'guard' | 'cook' | 'learn';
 export type AreaId = 'woods' | 'orchard' | 'ridge' | 'outcrop' | 'hollow';
 export type TutorialStep =
   | 'wake'
@@ -12,13 +12,14 @@ export type TutorialStep =
   | 'wait'
   | 'need_food'
   | 'fire'
+  | 'construct'
   | 'cook'
   | 'upgrade'
   | 'arrival'
   | 'done';
-export type ViewId = 'base' | 'characters' | 'tasks' | 'resources' | 'map' | 'news';
+export type ViewId = 'base' | 'characters' | 'tasks' | 'construct' | 'resources' | 'map' | 'news';
 export type TasksTab = 'quest' | 'base' | 'explore';
-export type BuildingKind = 'tent' | 'cabin';
+export type BuildingKind = 'tent' | 'cabin' | 'cookingStation' | 'bookshelf';
 export type Phase = 'title' | 'intro' | 'creation' | 'splash' | 'playing';
 export type NewsKind =
   | 'quest'
@@ -129,9 +130,10 @@ export interface BaseState {
   level: number;
   hasCabin: boolean;
   fireLit: boolean;
-  buildProgress: number;
   alarmUntil: number;
   cabinBuiltAt: number | null;
+  cookingStation: boolean;
+  bookshelf: boolean;
 }
 
 export interface TutorialState {

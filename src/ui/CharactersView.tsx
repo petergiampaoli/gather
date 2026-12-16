@@ -44,10 +44,16 @@ function ArrivalCard({
   c,
   onAccept,
   onDecline,
+  full,
+  capacity,
+  shelter,
 }: {
   c: Character;
   onAccept: () => void;
   onDecline: () => void;
+  full: boolean;
+  capacity: number;
+  shelter: string;
 }) {
   return (
     <div className="arrival-card">
@@ -77,13 +83,18 @@ function ArrivalCard({
         Stats reveal themselves once they choose to stay.
       </p>
       <div className="arrival-actions">
-        <button className="btn primary" onClick={onAccept}>
+        <button className="btn primary" disabled={full} onClick={onAccept}>
           Welcome to the fire
         </button>
         <button className="btn ghost danger-text" onClick={onDecline}>
           Turn away
         </button>
       </div>
+      {full && (
+        <p className="field-note">
+          The {shelter} is full ({capacity} hands). Raise a cabin to make room.
+        </p>
+      )}
     </div>
   );
 }
@@ -91,6 +102,7 @@ function ArrivalCard({
 export function CharactersView() {
   const roster = useGame((s) => s.roster);
   const arrivals = useGame((s) => s.arrivals);
+  const hasCabin = useGame((s) => s.base.hasCabin);
   const openModal = useGame((s) => s.openModal);
   const accept = useGame((s) => s.acceptArrival);
   const decline = useGame((s) => s.declineArrival);
@@ -101,13 +113,17 @@ export function CharactersView() {
       ),
     [roster],
   );
-  const inCamp = roster.filter((c) => c.status === 'available').length;
+  const capacity = E.housingCapacity(hasCabin);
+  const full = roster.length >= capacity;
+  const resting = roster.filter((c) => c.status === 'available' && !c.task).length;
+  const onDuty = roster.filter((c) => c.status === 'available' && !!c.task).length;
+  const away = roster.filter((c) => c.status === 'questing').length;
 
   return (
     <div className="view characters-view">
       <p className="sheet-sub">
-        {roster.length} in camp · {inCamp} around the fire · {roster.length - inCamp} away · sorted by
-        level
+        {roster.length} / {capacity} hands ({E.shelterName(hasCabin)}) · {resting} resting ·{' '}
+        {onDuty} on duty · {away} away · sorted by level
       </p>
 
       <div className="roster-list">
@@ -132,6 +148,9 @@ export function CharactersView() {
             c={c}
             onAccept={() => accept(c.id)}
             onDecline={() => decline(c.id)}
+            full={full}
+            capacity={capacity}
+            shelter={E.shelterName(hasCabin)}
           />
         ))}
       </section>

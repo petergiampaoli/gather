@@ -3,7 +3,10 @@ import {
   ARRIVAL_BIOS,
   AREAS,
   CABIN_BASE_COST,
-  CABIN_MAX_PROGRESS,
+  COOKING_STATION_COST,
+  BOOKSHELF_COST,
+  HOUSING_CAPACITY_CABIN,
+  HOUSING_CAPACITY_TENT,
   CLOTHING_CHOICES,
   FOOD_MIN_MINUTES,
   ITEMS,
@@ -36,6 +39,7 @@ import type {
   SkillId,
   SkillState,
   StatId,
+  TaskType,
   ToolId,
 } from './types';
 
@@ -178,23 +182,81 @@ export function campMood(d: GameData): CampMood {
   return 'uncomfortable';
 }
 
-export function cabinCost(d: GameData): {
-  cost: number;
-  base: number;
-  skillSaved: number;
-  progress: number;
-  builder: Character | null;
-} {
-  const base = CABIN_BASE_COST;
+/* ------------------------------------------------------------------ */
+/*  Shelter, housing & duty slots                                      */
+/* ------------------------------------------------------------------ */
+
+export type AssignableTask = TaskType;
+
+/** How many hands the camp can hold: tent 3, cabin 6. */
+export function housingCapacity(hasCabin: boolean): number {
+  return hasCabin ? HOUSING_CAPACITY_CABIN : HOUSING_CAPACITY_TENT;
+}
+
+/** Which hand can live where — for UI copy. */
+export function shelterName(hasCabin: boolean): string {
+  return hasCabin ? 'cabin' : 'tent';
+}
+
+/** Building skill discount on every construction cost (best builder in camp). */
+export function constructionDiscount(d: Pick<GameData, 'roster'>): { pct: number; saved: number; builder: Character | null } {
   const builder =
     [...d.roster].sort((a, b) => b.skills.building.level - a.skills.building.level)[0] ?? null;
   const lvl = builder ? builder.skills.building.level : 1;
-  const pct = Math.min(0.4, (lvl - 1) * 0.05);
-  const afterSkill = Math.ceil(base * (1 - pct));
-  const skillSaved = base - afterSkill;
-  const progress = Math.min(d.base.buildProgress, afterSkill - 1);
-  const cost = Math.max(1, afterSkill - progress);
-  return { cost, base, skillSaved, progress, builder };
+  return {
+    pct: Math.min(0.4, (lvl - 1) * 0.05),
+    saved: Math.max(0, lvl - 1),
+    builder,
+  };
+}
+
+export function constructionCost(
+  d: Pick<GameData, 'roster'>,
+  baseCost: number,
+): { cost: number; base: number; skillSaved: number; builder: Character | null } {
+  const { pct, builder } = constructionDiscount(d);
+  const cost = Math.max(1, Math.ceil(baseCost * (1 - pct)));
+  return { cost, base: baseCost, skillSaved: baseCost - cost, builder };
+}
+
+export function cabinCost(d: Pick<GameData, 'roster'>): {
+  cost: number;
+  base: number;
+  skillSaved: number;
+  builder: Character | null;
+} {
+  return constructionCost(d, CABIN_BASE_COST);
+}
+
+export function cookingStationCost(d: Pick<GameData, 'roster'>) {
+  return constructionCost(d, COOKING_STATION_COST);
+}
+
+export function bookshelfCost(d: Pick<GameData, 'roster'>) {
+  return constructionCost(d, BOOKSHELF_COST);
+}
+
+/**
+ * Duty slots per task, driven by the camp's buildings and base level:
+ *  - Guard: always unlocked (×1 at base Lv 1, ×2 at Lv 2)
+ *  - Cook: unlocked by the Cooking Station
+ *  - Learn: unlocked by the Bookshelf
+ *  - Farm: no garden plots yet → 0
+ */
+export function slotCounts(
+  base: Pick<GameData['base'], 'hasCabin' | 'level' | 'cookingStation' | 'bookshelf'>,
+): Record<AssignableTask, number> {
+  const scale = base.hasCabin ? 2 : 1;
+  return {
+    guard: scale,
+    cook: base.cookingStation ? scale : 0,
+    learn: base.bookshelf ? scale : 0,
+  };
+}
+
+/** Hands currently holding a given duty (excluding questers). */
+export function dutyAssignees(roster: Character[], task: TaskType): Character[] {
+  return roster.filter((c) => c.status === 'available' && c.task?.type === task);
 }
 
 export function cabinRestfulCharId(d: GameData): string | null {
@@ -471,7 +533,12 @@ export function tOnQuestResolved(d: GameData, yields: Partial<Record<ResourceId,
 
 export function tOnFireLit(d: GameData): void {
   if (d.tutorial.done) return;
-  if (d.tutorial.step === 'fire') d.tutorial.step = 'cook';
+  if (d.tutorial.step === 'fire') d.tutorial.step = 'construct';
+}
+
+export function tOnStationBuilt(d: GameData): void {
+  if (d.tutorial.done) return;
+  if (d.tutorial.step === 'construct') d.tutorial.step = 'cook';
 }
 
 export function tOnCooked(d: GameData): void {
@@ -503,7 +570,6 @@ export function moodTarget(d: GameData, c: Character): number {
   if (d.base.hasCabin) t += 10;
   if (c.hunger > 60) t += 10;
   else if (c.hunger < 25) t -= 20;
-  if (c.task?.type === 'rest') t += 8;
   if (c.task?.type === 'guard') t += 2;
   if (d.gameTime < d.base.alarmUntil) t -= 12;
   return clamp(t, 5, 95);
@@ -552,37 +618,22 @@ function applyCharTick(d: GameData, c: Character, restfulId: string | null, even
         c.stamina = clamp(c.stamina - 0.08, 0, maxStamina(c));
         gainSkill(d, c, 'combat', 1.0 * xpMult, events);
         break;
-      case 'farm': {
-        c.stamina = clamp(c.stamina - 0.06, 0, maxStamina(c));
-        gainSkill(d, c, 'gathering', 0.8 * xpMult, events);
-        if (c.task.ticks % 6 === 0) {
-          d.resources.berries += 1 + Math.floor((c.skills.gathering.level - 1) / 3);
-        }
-        break;
-      }
       case 'cook': {
         c.stamina = clamp(c.stamina - 0.06, 0, maxStamina(c));
         gainSkill(d, c, 'cooking', 0.8 * xpMult, events);
         const interval = cookIntervalTicks(c);
-        if (c.task.ticks % interval === 0 && d.base.fireLit && d.resources.squirrelMeat > 0) {
+        if (
+          c.task.ticks % interval === 0 &&
+          d.base.fireLit &&
+          d.base.cookingStation &&
+          d.resources.squirrelMeat > 0
+        ) {
           d.resources.squirrelMeat--;
           d.resources.cookedSquirrel++;
-          pushNews(d, events, 'cook', `${c.name} cooked a squirrel over the fire.`, {
+          pushNews(d, events, 'cook', `${c.name} cooked a squirrel at the Cooking Station.`, {
             characterId: c.id,
           });
           tOnCooked(d);
-        }
-        break;
-      }
-      case 'build': {
-        c.stamina = clamp(c.stamina - 0.07, 0, maxStamina(c));
-        gainSkill(d, c, 'building', 0.8 * xpMult, events);
-        if (
-          c.task.ticks % 4 === 0 &&
-          !d.base.hasCabin &&
-          d.base.buildProgress < CABIN_MAX_PROGRESS
-        ) {
-          d.base.buildProgress++;
         }
         break;
       }
@@ -590,12 +641,9 @@ function applyCharTick(d: GameData, c: Character, restfulId: string | null, even
         c.stamina = clamp(c.stamina - 0.04, 0, maxStamina(c));
         gainCharXp(d, c, 2.0 * xpMult, events);
         break;
-      case 'rest':
-        c.stamina = clamp(c.stamina + 1.5, 0, maxStamina(c));
-        c.mood = clamp(c.mood + 0.8, 0, 100);
-        break;
     }
   } else {
+    // Unassigned hands rest by the fire (the default state).
     const restful = d.base.hasCabin && restfulId === c.id;
     c.stamina = clamp(c.stamina + (restful ? 2.2 : 0.5), 0, maxStamina(c));
     if (restful) c.mood = clamp(c.mood + 0.3, 0, 100);
@@ -611,20 +659,14 @@ export function hurryBatchSize(c: Character): number {
   if (!c.task) return 0;
   const cur = c.task.ticks;
   switch (c.task.type) {
-    case 'farm':
-      return 6 - (cur % 6);
     case 'cook': {
       const iv = cookIntervalTicks(c);
       return iv - (cur % iv);
     }
-    case 'build':
-      return 4 - (cur % 4);
     case 'learn':
       return 10;
     case 'guard':
       return 10;
-    case 'rest':
-      return 8;
   }
 }
 
@@ -929,7 +971,7 @@ export function partyPreview(
 export function taskLabel(c: Character): string {
   if (c.status === 'questing') return 'On a quest';
   if (c.task) return TASK_META[c.task.type].name;
-  return 'Idle';
+  return 'Resting';
 }
 
 export function isBusy(c: Character): boolean {
