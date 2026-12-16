@@ -1,8 +1,8 @@
 import { AREA_LIST } from '../game/data';
 import { clockParts } from '../game/engine';
 import { useGame } from '../game/store';
+import { Avatar } from './Avatar';
 import { Modal } from './common';
-import { CharPortrait } from './PixelIcon';
 
 export function ProfileModal() {
   const close = useGame((s) => s.closeModal);
@@ -34,11 +34,7 @@ export function ProfileModal() {
   return (
     <Modal title="Profile" icon="profile" onClose={close}>
       <div className="profile-hero">
-        {first && (
-          <div className="profile-portrait">
-            <CharPortrait palette={first.palette} scale={4} anim="idle" />
-          </div>
-        )}
+        {first && <Avatar name={first.name} palette={first.palette} size={60} />}
         <div>
           <h2 className="profile-name">{playerName || 'The Nameless'}</h2>
           <p className="muted">woke beside a tent · day {day}</p>

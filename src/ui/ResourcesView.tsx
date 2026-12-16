@@ -2,7 +2,7 @@ import { FIRE_WOOD_COST, ITEMS, RESOURCE_IDS, RESOURCES } from '../game/data';
 import * as E from '../game/engine';
 import { useGame } from '../game/store';
 import type { ResourceId } from '../game/types';
-import { PixelIcon } from './PixelIcon';
+import { UiIcon } from './UiIcon';
 
 export function ResourcesView() {
   const resources = useGame((s) => s.resources);
@@ -22,10 +22,7 @@ export function ResourcesView() {
 
   return (
     <div className="view resources-view">
-      <header className="view-head">
-        <h1>Stores</h1>
-        <p className="muted">What the camp has gathered.</p>
-      </header>
+      <p className="sheet-sub">What the camp has gathered.</p>
 
       <div className="res-grid">
         {RESOURCE_IDS.map((rid: ResourceId) => {
@@ -34,7 +31,7 @@ export function ResourcesView() {
           return (
             <div className={`res-card ${count === 0 ? 'empty' : ''}`} key={rid}>
               <div className="res-icon">
-                <PixelIcon name={def.icon} size={30} />
+                <UiIcon name={def.icon} size={24} />
               </div>
               <div className="res-main">
                 <div className="res-top">
@@ -62,7 +59,7 @@ export function ResourcesView() {
             <span className="cf-val">{base.hasCabin ? 'One-room cabin' : 'Tent'}</span>
           </div>
           <div className="camp-fact">
-            <span className="cf-lbl">Campfire</span>
+            <span className="cf-lbl">Fire</span>
             <span className="cf-val">{base.fireLit ? 'Lit' : 'Cold'}</span>
           </div>
           <div className="camp-fact">
@@ -85,7 +82,7 @@ export function ResourcesView() {
             disabled={base.fireLit || resources.wood < FIRE_WOOD_COST}
             onClick={lightFire}
           >
-            <PixelIcon name="fire" size={16} />
+            <UiIcon name="fire" size={16} />
             {base.fireLit ? 'Fire is lit' : `Light fire — ${FIRE_WOOD_COST} wood`}
           </button>
           <button
@@ -93,15 +90,17 @@ export function ResourcesView() {
             disabled={!base.fireLit || resources.squirrelMeat < 1}
             onClick={cookOne}
           >
-            <PixelIcon name="cooked" size={16} />
+            <UiIcon name="cooked" size={16} />
             Cook squirrel — 1 raw
           </button>
         </div>
         {!base.fireLit && resources.wood < FIRE_WOOD_COST && (
-          <p className="field-note">You need {FIRE_WOOD_COST} wood to light the campfire.</p>
+          <p className="field-note">You need {FIRE_WOOD_COST} wood to light the fire inside the tent.</p>
         )}
         {resources.stone === 0 && (
-          <p className="field-note">Stone is out there somewhere — mining it needs a pickaxe in the party.</p>
+          <p className="field-note">
+            Stone is out there somewhere — mining it needs a pickaxe in the party.
+          </p>
         )}
       </section>
 
@@ -112,7 +111,7 @@ export function ResourcesView() {
             const item = ITEMS[id];
             return (
               <div className="owned-item" key={id}>
-                <PixelIcon name={item.icon} size={22} />
+                <UiIcon name={item.icon} size={20} />
                 <div>
                   <span className="oi-name">{item.name}</span>
                   <span className="oi-effect">{item.effectText}</span>

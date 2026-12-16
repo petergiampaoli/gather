@@ -3,12 +3,13 @@ import { persist } from 'zustand/middleware';
 import {
   AREAS,
   AREA_LIST,
-  CABIN_MAX_PROGRESS,
   FIRE_WOOD_COST,
   ITEMS,
   MAX_PARTY,
   QUEST_MAX_MINUTES,
   QUEST_MIN_MINUTES,
+  RUSH_QUEST_COST,
+  RUSH_TASK_COST,
   SCOUT_MINUTES,
   TASK_META,
   TICK_MS,
@@ -25,7 +26,9 @@ import type {
   GameData,
   ModalState,
   NewsItem,
+  Phase,
   Quest,
+  TasksTab,
   TaskType,
   ToolId,
   UIState,
@@ -39,27 +42,28 @@ export interface CreateCharacterInput {
   tool: ToolId | null;
 }
 
-export interface Toast {
-  id: number;
-  text: string;
-}
-
 export interface Store extends GameData {
-  phase: 'title' | 'intro' | 'creation' | 'playing';
+  phase: Phase;
   ui: UIState;
 
-  setPhase(phase: Store['phase']): void;
+  setPhase(phase: Phase): void;
   newGame(): void;
-  continueGame(): void;
+  /** Boot the camp for a returning player: catches up on time passed while away. */
+  enterCamp(): void;
+  /** Catch up on wall-clock time after the app was hidden in the background. */
+  syncWallClock(): void;
   resetGame(): void;
   createCharacter(input: CreateCharacterInput): void;
   tick(realMs: number): void;
 
-  setSpeed(speed: 1 | 10 | 60): void;
   toggleReduceMotion(): void;
   setView(view: ViewId): void;
+  setTasksTab(tab: TasksTab): void;
+  setQuestArea(areaId: AreaId): void;
   planQuest(areaId: AreaId): void;
-  clearTasksDraft(): void;
+  planScout(areaId: AreaId): void;
+  pickQuestArea(areaId: AreaId): void;
+  clearExploreDraft(): void;
   openModal(modal: ModalState): void;
   closeModal(): void;
   selectBuilding(kind: BuildingKind | null): void;
@@ -68,7 +72,9 @@ export interface Store extends GameData {
 
   sendQuest(areaId: AreaId, memberIds: string[], durationMin: number): void;
   sendScout(areaId: AreaId, memberId: string): void;
+  rushQuest(questId: string): void;
   setCampTask(charId: string, task: TaskType | null): void;
+  hurryTask(charId: string): void;
   lightFire(): void;
   cookOne(): void;
   upgradeTent(): void;
@@ -80,7 +86,15 @@ export interface Store extends GameData {
 }
 
 function defaultUI(): UIState {
-  return { view: 'base', modal: null, selectedBuilding: null, toast: null, tasksAreaDraft: null };
+  return {
+    view: 'base',
+    tasksTab: 'quest',
+    modal: null,
+    selectedBuilding: null,
+    toast: null,
+    questArea: 'woods',
+    tasksExploreDraft: null,
+  };
 }
 
 export function initialData(): GameData {
@@ -88,8 +102,9 @@ export function initialData(): GameData {
   for (const a of AREA_LIST) areas[a.id] = { discovered: a.known };
   return {
     playerName: '',
-    settings: { speed: 1, reduceMotion: false },
+    settings: { reduceMotion: false },
     gameTime: 0,
+    wallTime: Date.now(),
     base: {
       level: 1,
       hasCabin: false,
@@ -124,6 +139,7 @@ function dataSlice(s: Store): GameData {
     playerName: s.playerName,
     settings: s.settings,
     gameTime: s.gameTime,
+    wallTime: s.wallTime,
     base: s.base,
     resources: s.resources,
     ownedItems: s.ownedItems,
@@ -153,18 +169,66 @@ export const useGame = create<Store>()(
       setPhase: (phase) => set({ phase }),
 
       newGame: () => {
-        const settings = get().settings;
+        const settings = { ...get().settings };
         set({ ...initialData(), settings, phase: 'intro', ui: defaultUI() });
       },
 
-      continueGame: () => {
-        if (get().roster.length === 0) return;
-        set({ phase: 'playing', ui: defaultUI() });
+      enterCamp: () => {
+        const st = get();
+        if (st.roster.length === 0) {
+          set({ phase: 'title' });
+          return;
+        }
+        const d = E.cloneData(st);
+        const events: NewsItem[] = [];
+        const now = Date.now();
+        const away = Math.max(0, now - (d.wallTime || now));
+        if (away > 3000) {
+          d.gameTime += away;
+          if (away >= 60_000) {
+            E.pushNews(
+              d,
+              events,
+              'info',
+              `The fire burned while you were away — ${E.fmtDuration(Math.max(1, Math.round(away / 60_000)))} passed.`,
+            );
+          }
+          E.runSimulation(d, events);
+        }
+        d.wallTime = now;
+        set({ ...d, news: E.mergeNews(events, d.news), phase: 'playing', ui: defaultUI() });
+      },
+
+      syncWallClock: () => {
+        const st = get();
+        if (st.phase !== 'playing') return;
+        const d = E.cloneData(st);
+        const events: NewsItem[] = [];
+        const now = Date.now();
+        const away = Math.max(0, now - (d.wallTime || now));
+        if (away <= 3000) return;
+        d.gameTime += away;
+        if (away >= 60_000) {
+          E.pushNews(
+            d,
+            events,
+            'info',
+            `The fire burned while you were away — ${E.fmtDuration(Math.max(1, Math.round(away / 60_000)))} passed.`,
+          );
+        }
+        E.runSimulation(d, events);
+        d.wallTime = now;
+        set({ ...d, news: E.mergeNews(events, d.news) });
       },
 
       resetGame: () => {
-        const settings = get().settings;
-        set({ ...initialData(), settings, phase: 'title', ui: defaultUI() });
+        const reduceMotion = get().settings.reduceMotion;
+        set({
+          ...initialData(),
+          settings: { reduceMotion },
+          phase: 'title',
+          ui: defaultUI(),
+        });
       },
 
       createCharacter: (input) => {
@@ -180,6 +244,7 @@ export const useGame = create<Store>()(
         c.nextTickAt = TICK_MS;
         const d = initialData();
         d.settings = { ...st.settings };
+        d.wallTime = Date.now();
         d.playerName = name;
         d.roster = [c];
         d.ownedItems = [input.clothing, ...(input.tool ? [input.tool] : [])] as GameData['ownedItems'];
@@ -193,20 +258,14 @@ export const useGame = create<Store>()(
       tick: (realMs) => {
         const st = get();
         if (st.phase !== 'playing') return;
-        if (st.ui.modal) {
-          // The world still turns while a sheet is open — but don't burn CPU on tiny deltas.
-        }
-        const dt = Math.min(realMs, 1500) * st.settings.speed;
+        const dt = Math.min(realMs, 1500);
         if (dt <= 0) return;
         const d = E.cloneData(st);
         d.gameTime += dt;
+        d.wallTime = Date.now();
         const events: NewsItem[] = [];
         E.runSimulation(d, events);
         set({ ...d, news: E.mergeNews(events, d.news) });
-      },
-
-      setSpeed: (speed) => {
-        set({ settings: { ...get().settings, speed } });
       },
 
       toggleReduceMotion: () => {
@@ -222,15 +281,26 @@ export const useGame = create<Store>()(
         if (view === 'news') patch.newsSeenAt = st.gameTime;
         if (view === 'tasks' && !st.tutorial.done && st.tutorial.step === 'wake') {
           patch.tutorial = { ...st.tutorial, step: 'send' };
+          patch.ui = { ...patch.ui!, tasksTab: 'quest' };
         }
         set(patch);
       },
+
+      setTasksTab: (tab) => set({ ui: { ...get().ui, tasksTab: tab } }),
+      setQuestArea: (areaId) => set({ ui: { ...get().ui, questArea: areaId } }),
 
       planQuest: (areaId) => {
         const st = get();
         if (st.phase !== 'playing') return;
         const patch: Partial<Store> = {
-          ui: { ...st.ui, view: 'tasks', selectedBuilding: null, tasksAreaDraft: areaId },
+          ui: {
+            ...st.ui,
+            view: 'tasks',
+            tasksTab: 'quest',
+            selectedBuilding: null,
+            modal: null,
+            questArea: areaId,
+          },
         };
         if (!st.tutorial.done && st.tutorial.step === 'wake') {
           patch.tutorial = { ...st.tutorial, step: 'send' };
@@ -238,12 +308,41 @@ export const useGame = create<Store>()(
         set(patch);
       },
 
-      clearTasksDraft: () => set({ ui: { ...get().ui, tasksAreaDraft: null } }),
+      planScout: (areaId) => {
+        const st = get();
+        if (st.phase !== 'playing') return;
+        set({
+          ui: {
+            ...st.ui,
+            view: 'tasks',
+            tasksTab: 'explore',
+            selectedBuilding: null,
+            modal: null,
+            tasksExploreDraft: areaId,
+          },
+        });
+      },
+
+      pickQuestArea: (areaId) => {
+        const st = get();
+        if (st.phase !== 'playing') return;
+        set({
+          ui: {
+            ...st.ui,
+            view: 'tasks',
+            tasksTab: 'quest',
+            selectedBuilding: null,
+            modal: null,
+            questArea: areaId,
+          },
+        });
+      },
+
+      clearExploreDraft: () => set({ ui: { ...get().ui, tasksExploreDraft: null } }),
 
       openModal: (modal) => set({ ui: { ...get().ui, modal } }),
       closeModal: () => set({ ui: { ...get().ui, modal: null } }),
-      selectBuilding: (kind) =>
-        set({ ui: { ...get().ui, selectedBuilding: kind } }),
+      selectBuilding: (kind) => set({ ui: { ...get().ui, selectedBuilding: kind } }),
       toast: (text) => set({ ui: { ...get().ui, toast: { id: Date.now(), text } } }),
       clearToast: () => {
         const t = get().ui.toast;
@@ -285,6 +384,7 @@ export const useGame = create<Store>()(
           `${members.map((m) => m.name).join(' & ')} ${members.length > 1 ? 'set off' : 'sets off'} for ${AREAS[areaId].name} — ${E.fmtDuration(dur)}.`,
         );
         E.tOnQuestSent(d, 'gather');
+        d.wallTime = Date.now();
         set({ ...d, news: E.mergeNews(events, d.news) });
       },
 
@@ -317,6 +417,24 @@ export const useGame = create<Store>()(
           'scout',
           `${m.name} went to scout unknown ground — ${E.fmtDuration(SCOUT_MINUTES)}.`,
         );
+        d.wallTime = Date.now();
+        set({ ...d, news: E.mergeNews(events, d.news) });
+      },
+
+      rushQuest: (questId) => {
+        const st = get();
+        if (st.phase !== 'playing') return;
+        const d = E.cloneData(st);
+        const events: NewsItem[] = [];
+        if (RUSH_QUEST_COST.wood > 0) {
+          if (d.resources.wood < RUSH_QUEST_COST.wood) {
+            get().toast(`Finishing early needs ${RUSH_QUEST_COST.wood} wood.`);
+            return;
+          }
+          d.resources.wood -= RUSH_QUEST_COST.wood;
+        }
+        if (!E.rushQuest(d, questId, events)) return;
+        d.wallTime = Date.now();
         set({ ...d, news: E.mergeNews(events, d.news) });
       },
 
@@ -334,7 +452,29 @@ export const useGame = create<Store>()(
           events,
           'task',
           task ? `${c.name} is now on ${TASK_META[task].name.toLowerCase()} duty.` : `${c.name} is idle.`,
+          { characterId: c.id },
         );
+        d.wallTime = Date.now();
+        set({ ...d, news: E.mergeNews(events, d.news) });
+      },
+
+      hurryTask: (charId) => {
+        const st = get();
+        if (st.phase !== 'playing') return;
+        const d = E.cloneData(st);
+        const events: NewsItem[] = [];
+        const c = d.roster.find((x) => x.id === charId);
+        if (!c || !c.task || c.status !== 'available') return;
+        const cost = RUSH_TASK_COST[c.task.type];
+        if (cost.wood > 0) {
+          if (d.resources.wood < cost.wood) {
+            get().toast(`Hurrying needs ${cost.wood} wood.`);
+            return;
+          }
+          d.resources.wood -= cost.wood;
+        }
+        if (!E.hurryTaskBatch(d, c, events)) return;
+        d.wallTime = Date.now();
         set({ ...d, news: E.mergeNews(events, d.news) });
       },
 
@@ -350,9 +490,10 @@ export const useGame = create<Store>()(
         const events: NewsItem[] = [];
         d.resources.wood -= FIRE_WOOD_COST;
         d.base.fireLit = true;
-        E.pushNews(d, events, 'fire', 'The campfire catches. Warm light pushes back the dark.');
+        E.pushNews(d, events, 'fire', 'You light a small fire inside the tent. Warm light pushes back the dark.');
         E.tOnFireLit(d);
         for (const c of d.roster) c.mood = E.clamp(c.mood + 4, 0, 100);
+        d.wallTime = Date.now();
         set({ ...d, news: E.mergeNews(events, d.news) });
       },
 
@@ -361,7 +502,7 @@ export const useGame = create<Store>()(
         if (st.phase !== 'playing') return;
         const d = E.cloneData(st);
         if (!d.base.fireLit) {
-          get().toast('Light the campfire first.');
+          get().toast('Light the fire first.');
           return;
         }
         if (d.resources.squirrelMeat < 1) {
@@ -371,8 +512,9 @@ export const useGame = create<Store>()(
         const events: NewsItem[] = [];
         d.resources.squirrelMeat -= 1;
         d.resources.cookedSquirrel += 1;
-        E.pushNews(d, events, 'cook', 'You cooked a squirrel over the fire.');
+        E.pushNews(d, events, 'cook', 'You cooked a squirrel over the fire inside the tent.');
         E.tOnCooked(d);
+        d.wallTime = Date.now();
         set({ ...d, news: E.mergeNews(events, d.news) });
       },
 
@@ -404,6 +546,7 @@ export const useGame = create<Store>()(
           d.arrivalTimer.nextAt = d.gameTime + 60_000;
         }
         const ui = get().ui;
+        d.wallTime = Date.now();
         set({
           ...d,
           news: E.mergeNews(events, d.news),
@@ -426,6 +569,7 @@ export const useGame = create<Store>()(
         }
         c.hp = Math.min(c.hp, E.maxHp(c));
         c.stamina = Math.min(c.stamina, E.maxStamina(c));
+        d.wallTime = Date.now();
         set({ ...d });
       },
 
@@ -444,9 +588,12 @@ export const useGame = create<Store>()(
         if (!d.ownedItems.includes(c.clothing)) d.ownedItems.push(c.clothing);
         if (c.tool && !d.ownedItems.includes(c.tool)) d.ownedItems.push(c.tool);
         d.counters.arrivalsAccepted++;
-        E.pushNews(d, events, 'arrival', `${c.name} joined the camp.`);
+        E.pushNews(d, events, 'arrival', `${c.name} chose to stay at the camp.`, {
+          characterId: c.id,
+        });
         for (const o of d.roster) o.mood = E.clamp(o.mood + 4, 0, 100);
         E.tOnArrivalResolved(d, events);
+        d.wallTime = Date.now();
         set({ ...d, news: E.mergeNews(events, d.news) });
       },
 
@@ -458,8 +605,11 @@ export const useGame = create<Store>()(
         if (i < 0) return;
         const events: NewsItem[] = [];
         const [c] = d.arrivals.splice(i, 1);
-        E.pushNews(d, events, 'arrival', `${c.name} was turned away and walked back into the trees.`);
+        E.pushNews(d, events, 'arrival', `${c.name} was turned away and walked back into the trees.`, {
+          characterId: c.id,
+        });
         E.tOnArrivalResolved(d, events);
+        d.wallTime = Date.now();
         set({ ...d, news: E.mergeNews(events, d.news) });
       },
 
@@ -479,8 +629,11 @@ export const useGame = create<Store>()(
         }
         const events: NewsItem[] = [];
         d.roster = d.roster.filter((x) => x.id !== id);
-        E.pushNews(d, events, 'arrival', `${c.name} was cast out into the trees.`);
+        E.pushNews(d, events, 'arrival', `${c.name} was cast out into the trees.`, {
+          characterId: c.id,
+        });
         for (const o of d.roster) o.mood = E.clamp(o.mood - 3, 0, 100);
+        d.wallTime = Date.now();
         set({ ...d, news: E.mergeNews(events, d.news) });
       },
 
@@ -491,19 +644,23 @@ export const useGame = create<Store>()(
         const events: NewsItem[] = [];
         d.tutorial = { step: 'done', done: true };
         E.pushNews(d, events, 'info', 'You wave away the guiding voice and make your own way.');
+        d.wallTime = Date.now();
         set({ ...d, news: E.mergeNews(events, d.news) });
       },
     }),
     {
       name: 'gather-save-v1',
-      version: 1,
+      version: 2,
+      migrate: (persisted) => persisted as Store,
       partialize: (s) => dataSlice(s),
       merge: (persisted, current) => {
-        const p = (persisted ?? {}) as Partial<GameData>;
+        const p = (persisted ?? {}) as Partial<GameData> & {
+          settings?: { reduceMotion?: boolean };
+        };
         return {
           ...current,
           ...p,
-          settings: { ...current.settings, ...(p.settings ?? {}) },
+          settings: { reduceMotion: !!(p.settings && p.settings.reduceMotion) },
           base: { ...current.base, ...(p.base ?? {}) },
           resources: { ...current.resources, ...(p.resources ?? {}) },
           areas: { ...current.areas, ...(p.areas ?? {}) },
@@ -511,15 +668,15 @@ export const useGame = create<Store>()(
           arrivalTimer: { ...current.arrivalTimer, ...(p.arrivalTimer ?? {}) },
           raid: { ...current.raid, ...(p.raid ?? {}) },
           counters: { ...current.counters, ...(p.counters ?? {}) },
+          wallTime: typeof p.wallTime === 'number' && p.wallTime > 0 ? p.wallTime : Date.now(),
+          gameTime: typeof p.gameTime === 'number' ? p.gameTime : 0,
+          phase: current.phase,
+          ui: current.ui,
         };
       },
     },
   ),
 );
 
-/** Convenience selectors */
+/** Convenience selectors (return primitives / stable references only). */
 export const selectHasSave = (s: Store): boolean => s.roster.length > 0;
-export const selectAvailable = (s: Store): Character[] =>
-  s.roster.filter((c) => c.status === 'available');
-export const selectSortedRoster = (s: Store): Character[] =>
-  [...s.roster].sort((a, b) => b.level - a.level || b.xp - a.xp || a.name.localeCompare(b.name));

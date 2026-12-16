@@ -15,7 +15,8 @@ import {
 } from '../game/data';
 import { useGame } from '../game/store';
 import type { CharacterStats, ClothingId, StatId, ToolId } from '../game/types';
-import { CharPortrait, PixelIcon } from './PixelIcon';
+import { Avatar } from './Avatar';
+import { UiIcon } from './UiIcon';
 
 function randomName(): string {
   return NAME_POOL[Math.floor(Math.random() * NAME_POOL.length)];
@@ -87,7 +88,7 @@ export function CharacterCreation() {
       <div className="creation-grid">
         <section className="panel creation-preview">
           <div className="preview-stage">
-            <CharPortrait palette={palette} scale={5} anim="idle" />
+            <Avatar name={name.trim() || 'Wanderer'} palette={palette} size={104} />
           </div>
           <div className="name-row">
             <input
@@ -104,21 +105,21 @@ export function CharacterCreation() {
           </div>
           <div className="derived-row">
             <div className="derived-chip">
-              <PixelIcon name="heart" size={16} />
+              <UiIcon name="heart" size={16} />
               <div>
                 <b>{derived.hp}</b>
                 <span>HP</span>
               </div>
             </div>
             <div className="derived-chip">
-              <PixelIcon name="bolt" size={16} />
+              <UiIcon name="bolt" size={16} />
               <div>
                 <b>{derived.stamina}</b>
                 <span>stamina</span>
               </div>
             </div>
             <div className="derived-chip">
-              <PixelIcon name="guard" size={16} />
+              <UiIcon name="guard" size={16} />
               <div>
                 <b>{derived.combat}</b>
                 <span>combat</span>
@@ -174,7 +175,7 @@ export function CharacterCreation() {
                 className={`gear-option ${clothing === id ? 'selected' : ''}`}
                 onClick={() => setClothing(id)}
               >
-                <PixelIcon name={ITEMS[id].icon} size={30} />
+                <UiIcon name={ITEMS[id].icon} size={22} />
                 <div className="gear-text">
                   <span className="gear-name">{ITEMS[id].name}</span>
                   <span className="gear-blurb">{CLOTHING_BLURB[id]}</span>
@@ -191,7 +192,7 @@ export function CharacterCreation() {
                 className={`gear-option ${tool === id ? 'selected' : ''}`}
                 onClick={() => setTool(id)}
               >
-                <PixelIcon name={ITEMS[id].icon} size={30} />
+                <UiIcon name={ITEMS[id].icon} size={22} />
                 <div className="gear-text">
                   <span className="gear-name">{ITEMS[id].name}</span>
                   <span className="gear-blurb">{TOOL_BLURB[id]}</span>

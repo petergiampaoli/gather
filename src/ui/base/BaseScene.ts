@@ -21,40 +21,41 @@ const iso = (c: number, r: number) => ({ x: (c - r) * (TW / 2), y: (c + r) * (TH
 
 const POS = {
   tent: { c: 2.35, r: 1.85 },
-  campfire: { c: 3.75, r: 2.35 },
-  garden: { c: 1.35, r: 3.25 },
-  entry: { c: 4.85, r: 1.35 },
+  entry: { c: 4.65, r: 1.5 },
 };
 
 const SPOTS: Record<Exclude<TaskType, 'guard'>, { c: number; r: number }> = {
-  farm: { c: 1.35, r: 2.95 },
-  cook: { c: 3.55, r: 2.7 },
-  build: { c: 3.0, r: 2.45 },
-  learn: { c: 1.45, r: 2.6 },
-  rest: { c: 2.15, r: 2.85 },
+  farm: { c: 1.3, r: 3.45 },
+  cook: { c: 3.55, r: 2.5 },
+  build: { c: 2.95, r: 2.55 },
+  learn: { c: 1.4, r: 2.55 },
+  rest: { c: 2.05, r: 2.8 },
 };
 
 const PATROL = [
-  { c: 1.2, r: 2.3 },
-  { c: 2.2, r: 1.2 },
-  { c: 4.5, r: 1.35 },
-  { c: 4.7, r: 2.75 },
-  { c: 3.6, r: 3.65 },
-  { c: 1.7, r: 3.55 },
+  { c: 1.15, r: 2.5 },
+  { c: 2.3, r: 1.1 },
+  { c: 4.4, r: 1.5 },
+  { c: 4.55, r: 2.85 },
+  { c: 3.4, r: 3.55 },
+  { c: 1.7, r: 3.45 },
 ];
 
 const WANDER = [
-  { c: 1.3, r: 2.9 },
-  { c: 2.3, r: 3.3 },
-  { c: 3.45, r: 3.25 },
-  { c: 4.45, r: 2.9 },
-  { c: 4.3, r: 1.65 },
-  { c: 3.5, r: 1.5 },
-  { c: 1.3, r: 3.8 },
+  { c: 1.1, r: 2.9 },
+  { c: 2.2, r: 3.35 },
+  { c: 3.3, r: 3.3 },
+  { c: 4.4, r: 2.85 },
+  { c: 4.5, r: 1.7 },
+  { c: 3.7, r: 1.5 },
+  { c: 2.95, r: 3.75 },
+  { c: 1.2, r: 3.7 },
 ];
 
 const BOUNDS = { w: 184, h: 126, cx: 8, cy: 21 };
-const DIRT_TILES = new Set(['2,1', '3,1', '2,2', '3,2', '4,2', '3,3']);
+const DIRT_TILES = new Set(['2,1', '3,1', '2,2', '3,2']);
+const MIN_ZOOM = 0.7;
+const MAX_ZOOM = 2.8;
 
 interface Actor {
   id: string;
@@ -97,9 +98,10 @@ export class BaseScene {
 
   private world = new Container();
   private groundLayer = new Graphics();
+  private backLayer = new Container();
   private entityLayer = new Container();
   private fxLayer = new Container();
-  private topFogLayer = new Container();
+  private fogLayer = new Container();
 
   private textures: Record<string, Texture[]> = {};
   private softTex!: Texture;
@@ -107,8 +109,6 @@ export class BaseScene {
   private destroyed = false;
 
   private homeNode: Container | null = null;
-  private campfireNode!: Container;
-  private campfireSprite!: Sprite;
   private glow!: Sprite;
   private glowBase = { x: 1, y: 1 };
   private glowT = 0;
@@ -129,6 +129,14 @@ export class BaseScene {
   private pendingSync = false;
   private ro?: ResizeObserver;
 
+  /* zoom + pointer gesture state */
+  private baseScale = 1;
+  private zoom = 1;
+  private homeScreen = { x: 0, y: 0 };
+  private pointers = new Map<number, { x: number; y: number }>();
+  private prevPinchDist = 0;
+  private tapCandidate: { id: number; x: number; y: number } | null = null;
+
   constructor(host: HTMLElement, cbs: SceneCallbacks) {
     this.host = host;
     this.cbs = cbs;
@@ -138,7 +146,7 @@ export class BaseScene {
 
   async init(): Promise<void> {
     await this.app.init({
-      background: 0x0a0f0c,
+      background: 0x060a09,
       antialias: false,
       resizeTo: this.host,
       resolution: Math.min(window.devicePixelRatio || 1, 2),
@@ -171,6 +179,11 @@ export class BaseScene {
     this.app.ticker.add(this.onTick);
     this.app.stage.eventMode = 'static';
     this.app.stage.on('pointerdown', this.onPointerDown);
+    this.app.stage.on('pointermove', this.onPointerMove);
+    this.app.stage.on('pointerup', this.onPointerUp);
+    this.app.stage.on('pointerupoutside', this.onPointerUp);
+    this.app.stage.on('pointercancel', this.onPointerCancel);
+    this.app.canvas.addEventListener('wheel', this.onWheel, { passive: false });
 
     this.ro = new ResizeObserver(() => this.layout());
     this.ro.observe(this.host);
@@ -184,6 +197,7 @@ export class BaseScene {
     if (this.destroyed) return;
     this.destroyed = true;
     this.ro?.disconnect();
+    this.app.canvas?.removeEventListener('wheel', this.onWheel);
     try {
       this.app.destroy(true, { children: true });
     } catch {
@@ -192,6 +206,18 @@ export class BaseScene {
     if (this.app.canvas?.parentElement === this.host) {
       this.host.removeChild(this.app.canvas);
     }
+  }
+
+  /** Zoom relative to the current view (used by the + / − HUD buttons). */
+  zoomBy(factor: number): void {
+    if (!this.inited) return;
+    const w = this.app.screen.width;
+    const h = this.app.screen.height;
+    this.zoomAt(w / 2, h * 0.44, factor);
+  }
+
+  getZoom(): number {
+    return this.zoom;
   }
 
   /* ------------------------------------------------------------------ */
@@ -260,26 +286,23 @@ export class BaseScene {
   }
 
   /* ------------------------------------------------------------------ */
-  /*  Scene construction                                                 */
+  /*  Scene construction — a lone tent in the dark, wrapped in fog       */
   /* ------------------------------------------------------------------ */
 
   private buildScene(): void {
     const app = this.app;
     this.entityLayer.sortableChildren = true;
     this.world.addChild(this.groundLayer);
+    this.world.addChild(this.backLayer);
     this.world.addChild(this.entityLayer);
     this.world.addChild(this.fxLayer);
-    this.world.addChild(this.topFogLayer);
+    this.world.addChild(this.fogLayer);
     app.stage.addChild(this.world);
 
     this.drawGround();
-    this.buildGarden();
-    this.buildFire();
-    this.buildProps();
-    this.buildTrees();
-    this.buildFog();
-
+    this.buildAtmosphere();
     this.rebuildHome(true);
+    this.buildGlow();
 
     this.marker = new Graphics();
     this.marker.poly([0, -6, 5, 0, 0, 6, -5, 0]).fill({ color: 0xffd27a });
@@ -296,127 +319,71 @@ export class BaseScene {
         const r = sum - c;
         if (r < 0 || r >= ROWS) continue;
         const { x, y } = iso(c, r);
-        const border = c === 0 || c === COLS - 1 || r === 0 || r === ROWS - 1;
+        const far = c === 0 || c === COLS - 1 || r === 0 || r === ROWS - 1;
         const dirt = DIRT_TILES.has(`${c},${r}`);
-        const colors = border
-          ? [0x101a14, 0x13201a]
-          : dirt
-            ? [0x352c21, 0x3b3225]
-            : [0x1d3226, 0x21382a];
+        const colors = dirt
+          ? [0x15130f, 0x181510]
+          : far
+            ? [0x070d0b, 0x08100d]
+            : [0x0b1310, 0x0d1613];
         const base = colors[(c + r) % 2];
         g.poly([x, y - 8, x + 16, y, x, y + 8, x - 16, y]).fill({ color: base });
 
-        const speck = border ? 0x17251d : dirt ? 0x463b2c : 0x2a4534;
-        for (let k = 0; k < 3; k++) {
+        const speck = dirt ? 0x1f1b13 : 0x111c17;
+        for (let k = 0; k < 2; k++) {
           const sx = Math.round((rand() * 2 - 1) * 10);
-          const sy = Math.round((rand() * 2 - 1) * 4.4);
-          if (Math.abs(sx) / 16 + Math.abs(sy) / 8 < 0.72) {
-            g.rect(Math.round(x + sx), Math.round(y + sy), 2, 1).fill({ color: speck });
+          const sy = Math.round((rand() * 2 - 1) * 4.2);
+          if (Math.abs(sx) / 16 + Math.abs(sy) / 8 < 0.7) {
+            g.rect(Math.round(x + sx), Math.round(y + sy), 2, 1).fill({ color: speck, alpha: 0.8 });
           }
         }
-        // grass tufts
-        if (!border && !dirt && rand() < 0.42) {
-          const gx = Math.round(x + (rand() * 2 - 1) * 8);
-          const gy = Math.round(y + (rand() * 2 - 1) * 3);
-          g.rect(gx, gy, 1, 2).fill({ color: 0x30503b });
-          g.rect(gx + 1, gy + 1, 1, 1).fill({ color: 0x3a5c44 });
-        }
 
-        const litEdge = border ? 0x1a2a20 : dirt ? 0x4a3f2e : 0x34553f;
+        const litEdge = dirt ? 0x2a2418 : far ? 0x101b16 : 0x16231c;
         g.moveTo(x, y - 8)
           .lineTo(x - 16, y)
-          .stroke({ width: 1, color: litEdge, alpha: 0.5 });
+          .stroke({ width: 1, color: litEdge, alpha: 0.35 });
         g.moveTo(x + 16, y)
           .lineTo(x, y + 8)
-          .stroke({ width: 1, color: 0x0a120d, alpha: 0.4 });
+          .stroke({ width: 1, color: 0x030605, alpha: 0.5 });
       }
     }
   }
 
-  private addEntity(sprite: Sprite, x: number, y: number, z?: number): Sprite {
-    sprite.anchor.set(0.5, 1);
-    sprite.x = x;
-    sprite.y = y;
-    sprite.zIndex = z ?? y;
-    this.entityLayer.addChild(sprite);
-    return sprite;
-  }
+  private buildAtmosphere(): void {
+    // cold ambient glow behind the tent so its silhouette reads in the dark
+    const home = iso(POS.tent.c, POS.tent.r);
+    const moon = new Sprite(this.softTex);
+    moon.anchor.set(0.5);
+    moon.tint = 0x5f8794;
+    moon.alpha = 0.14;
+    moon.width = 170;
+    moon.height = 96;
+    moon.x = home.x - 4;
+    moon.y = home.y - 16;
+    this.backLayer.addChild(moon);
 
-  private buildTrees(): void {
-    const trees: [number, number, string, number, number, number][] = [
-      [0, 0, 'pineTall', -3, -4, 0],
-      [1, 0, 'pine', 1, -1, 1],
-      [2, 0, 'pine', -1, 0, 0],
-      [3, 0, 'pine', 2, -2, 1],
-      [4, 0, 'pine', -1, 0, 0],
-      [5, 0, 'pineTall', 4, -3, 1],
-      [0, 1, 'pine', -3, 1, 0],
-      [0, 2, 'pine', 2, 0, 1],
-      [0, 3, 'pine', -2, -1, 0],
-      [0, 4, 'pineTall', -5, -2, 1],
-      [5, 1, 'pine', 4, 1, 0],
-    ];
-    for (const [c, r, name, jx, jy, variant] of trees) {
-      const p = iso(c, r);
-      const frames = this.textures[name];
-      const spr = new Sprite(frames[variant % frames.length]);
-      spr.alpha = 0.97;
-      this.addEntity(spr, p.x + jx, p.y + jy + 8);
+    // dark rolling fog — thicker toward the edges, thinner near the tent
+    const rand = seeded(77);
+    const count = 11;
+    for (let i = 0; i < count; i++) {
+      const s = new Sprite(this.softTex);
+      s.anchor.set(0.5);
+      s.tint = 0x84a598;
+      const edge = i < 7;
+      s.alpha = edge ? 0.09 + rand() * 0.06 : 0.045 + rand() * 0.03;
+      s.width = edge ? 95 + rand() * 70 : 70 + rand() * 40;
+      s.height = edge ? 36 + rand() * 24 : 26 + rand() * 16;
+      if (edge) {
+        const side = i % 2 === 0 ? -1 : 1;
+        s.x = side * (38 + rand() * 62);
+        s.y = -14 + rand() * 62;
+      } else {
+        s.x = (rand() * 2 - 1) * 55;
+        s.y = (rand() * 2 - 1) * 26 + 14;
+      }
+      this.fogBlobs.push({ s, speed: (1.6 + rand() * 2.8) * (rand() > 0.5 ? 1 : -1) });
+      this.fogLayer.addChild(s);
     }
-  }
-
-  private buildProps(): void {
-    const props: [number, number, string, number, number, number][] = [
-      [5, 2, 'rock', 0, 4, 0],
-      [5, 3, 'bush', 1, 5, 0],
-      [5, 4, 'bush', 0, 4, 1],
-      [3, 4, 'bush', 2, 4, 0],
-      [2, 4, 'stump', 0, 4, 0],
-      [1, 4, 'rock', -2, 4, 0],
-    ];
-    for (const [c, r, name, jx, jy, variant] of props) {
-      const p = iso(c, r);
-      const frames = this.textures[name];
-      this.addEntity(new Sprite(frames[variant % frames.length]), p.x + jx, p.y + jy + 4);
-    }
-  }
-
-  private buildGarden(): void {
-    const p = iso(POS.garden.c, POS.garden.r);
-    const spr = new Sprite(this.textures.garden[0]);
-    spr.anchor.set(0.5, 0.5);
-    spr.x = p.x;
-    spr.y = p.y + 2;
-    spr.zIndex = p.y - 4;
-    this.entityLayer.addChild(spr);
-  }
-
-  private buildFire(): void {
-    const p = iso(POS.campfire.c, POS.campfire.r);
-    const node = new Container();
-    node.x = p.x;
-    node.y = p.y;
-    node.zIndex = p.y;
-    const shadow = new Graphics();
-    shadow.ellipse(0, -2, 11, 4).fill({ color: 0x060a07, alpha: 0.4 });
-    node.addChild(shadow);
-    this.campfireSprite = new Sprite(this.textures.campfireUnlit[0]);
-    this.campfireSprite.anchor.set(0.5, 1);
-    node.addChild(this.campfireSprite);
-    this.entityLayer.addChild(node);
-    this.campfireNode = node;
-
-    this.glow = new Sprite(this.softTex);
-    this.glow.anchor.set(0.5);
-    this.glow.blendMode = 'add';
-    this.glow.tint = 0xff9a4a;
-    this.glow.x = p.x + FX.campfireGlow.dx;
-    this.glow.y = p.y + FX.campfireGlow.dy;
-    this.glow.width = 78;
-    this.glow.height = 46;
-    this.glow.alpha = 0;
-    this.glowBase = { x: this.glow.scale.x, y: this.glow.scale.y };
-    this.fxLayer.addChild(this.glow);
   }
 
   private rebuildHome(silent = false): void {
@@ -432,7 +399,7 @@ export class BaseScene {
     const shadow = new Graphics();
     shadow
       .ellipse(0, -2, this.hasCabin ? 29 : 21, this.hasCabin ? 7 : 5)
-      .fill({ color: 0x060a07, alpha: 0.42 });
+      .fill({ color: 0x020403, alpha: 0.55 });
     node.addChild(shadow);
     const tex = this.hasCabin ? this.textures.cabin[0] : this.textures.tent[0];
     const spr = new Sprite(tex);
@@ -440,23 +407,27 @@ export class BaseScene {
     node.addChild(spr);
     this.entityLayer.addChild(node);
     this.homeNode = node;
+    if (this.glow) this.positionGlow();
     if (!silent) this.updateMarker();
   }
 
-  private buildFog(): void {
-    const rand = seeded(77);
-    for (let i = 0; i < 6; i++) {
-      const s = new Sprite(this.softTex);
-      s.anchor.set(0.5);
-      s.tint = 0x9fb9a8;
-      s.alpha = 0.055 + rand() * 0.05;
-      s.width = 70 + rand() * 60;
-      s.height = 24 + rand() * 18;
-      s.x = (rand() * 2 - 1) * 95;
-      s.y = (rand() * 2 - 1) * 38 + 10;
-      this.fogBlobs.push({ s, speed: (2 + rand() * 3.2) * (rand() > 0.5 ? 1 : -1) });
-      this.topFogLayer.addChild(s);
-    }
+  private positionGlow(): void {
+    const home = iso(POS.tent.c, POS.tent.r);
+    this.glow.x = home.x + FX.fireGlow.dx;
+    this.glow.y = home.y + FX.fireGlow.dy;
+  }
+
+  private buildGlow(): void {
+    this.glow = new Sprite(this.softTex);
+    this.glow.anchor.set(0.5);
+    this.glow.blendMode = 'add';
+    this.glow.tint = 0xff9a4a;
+    this.glow.width = 96;
+    this.glow.height = 56;
+    this.glow.alpha = 0;
+    this.glowBase = { x: this.glow.scale.x, y: this.glow.scale.y };
+    this.fxLayer.addChild(this.glow);
+    this.positionGlow();
   }
 
   /* ------------------------------------------------------------------ */
@@ -478,11 +449,8 @@ export class BaseScene {
     }
     if (base.fireLit !== this.fireLit) {
       this.fireLit = base.fireLit;
-      const frames = this.fireLit ? this.textures.campfireLit : this.textures.campfireUnlit;
-      this.campfireSprite.texture = frames[0];
       if (!this.fireLit) {
         this.glow.alpha = 0;
-        // clear sparks quickly when the fire goes out
         for (const p of this.particles) {
           if (p.kind === 'ember') p.life = Math.min(p.life, 0.25);
         }
@@ -517,14 +485,8 @@ export class BaseScene {
       this.marker.visible = false;
       return;
     }
-    let p: { x: number; y: number };
-    if (sel === 'campfire') {
-      const f = iso(POS.campfire.c, POS.campfire.r);
-      p = { x: f.x, y: f.y - 27 };
-    } else {
-      const h = iso(POS.tent.c, POS.tent.r);
-      p = { x: h.x, y: h.y - (this.hasCabin ? 62 : 44) };
-    }
+    const h = iso(POS.tent.c, POS.tent.r);
+    const p = { x: h.x, y: h.y - (this.hasCabin ? 62 : 44) };
     this.markerBaseY = p.y;
     this.marker.x = p.x;
     this.marker.y = p.y;
@@ -545,7 +507,7 @@ export class BaseScene {
     };
     const container = new Container();
     const shadow = new Graphics();
-    shadow.ellipse(0, -1, 6, 2.2).fill({ color: 0x050806, alpha: 0.42 });
+    shadow.ellipse(0, -1, 6, 2.2).fill({ color: 0x020403, alpha: 0.5 });
     container.addChild(shadow);
     const sprite = new Sprite(frames.idle[0]);
     sprite.anchor.set(0.5, 1);
@@ -609,7 +571,6 @@ export class BaseScene {
     } else if (taskType) {
       a.mode = 'task';
       const spot = SPOTS[taskType as Exclude<TaskType, 'guard'>];
-      // slight per-character offset so two hands on the same duty don't stack on one pixel
       let h = 0;
       for (let i = 0; i < a.id.length; i++) h = (h * 31 + a.id.charCodeAt(i)) | 0;
       const jc = (((h & 7) - 3.5) / 7) * 0.4;
@@ -676,26 +637,26 @@ export class BaseScene {
   }
 
   /* ------------------------------------------------------------------ */
-  /*  Particles                                                          */
+  /*  Particles — embers from the tent mouth, smoke from the cabin       */
   /* ------------------------------------------------------------------ */
 
   private spawnEmber(): void {
-    if (this.particles.length > 70) return;
-    const fire = iso(POS.campfire.c, POS.campfire.r);
+    if (this.particles.length > 60) return;
+    const home = iso(POS.tent.c, POS.tent.r);
     const spr = new Sprite(Texture.WHITE);
     spr.anchor.set(0.5);
     spr.width = 2;
     spr.height = 2;
     spr.tint = [0xffb454, 0xff8a3c, 0xffd27a][Math.floor(Math.random() * 3)];
-    spr.x = fire.x + FX.campfireSparks.dx + (Math.random() * 2 - 1) * 3;
-    spr.y = fire.y + FX.campfireSparks.dy + (Math.random() * 2 - 1) * 1.5;
+    spr.x = home.x + FX.fireEmbers.dx + (Math.random() * 2 - 1) * 5;
+    spr.y = home.y + FX.fireEmbers.dy + (Math.random() * 2 - 1) * 1.5;
     spr.blendMode = 'add';
     this.fxLayer.addChild(spr);
-    const maxLife = 0.9 + Math.random() * 1.1;
+    const maxLife = 1.1 + Math.random() * 1.3;
     this.particles.push({
       sprite: spr,
       vx: (Math.random() * 2 - 1) * 5,
-      vy: -(9 + Math.random() * 9),
+      vy: -(8 + Math.random() * 9),
       life: maxLife,
       maxLife,
       kind: 'ember',
@@ -705,21 +666,21 @@ export class BaseScene {
   }
 
   private spawnSmoke(): void {
-    if (this.particles.length > 90) return;
+    if (this.particles.length > 80) return;
     const home = iso(POS.tent.c, POS.tent.r);
     const spr = new Sprite(this.softTex);
     spr.anchor.set(0.5);
-    spr.tint = 0x9aa59d;
+    spr.tint = 0x77827b;
     spr.width = 7;
     spr.height = 7;
     spr.x = home.x + FX.chimneyTop.dx + (Math.random() * 2 - 1) * 1.5;
     spr.y = home.y + FX.chimneyTop.dy;
-    spr.alpha = 0.24;
+    spr.alpha = 0.22;
     this.fxLayer.addChild(spr);
     const maxLife = 3.2 + Math.random() * 1.2;
     this.particles.push({
       sprite: spr,
-      vx: 1.5 + (Math.random() * 2 - 1) * 1.5,
+      vx: 1.4 + (Math.random() * 2 - 1) * 1.5,
       vy: -(5.5 + Math.random() * 3),
       life: maxLife,
       maxLife,
@@ -750,13 +711,13 @@ export class BaseScene {
         const w = 7 + (1 - k) * p.grow * 4;
         p.sprite.width = w;
         p.sprite.height = w;
-        p.sprite.alpha = 0.24 * Math.min(1, k * 2.2);
+        p.sprite.alpha = 0.22 * Math.min(1, k * 2.2);
       }
     }
   }
 
   /* ------------------------------------------------------------------ */
-  /*  Tick, layout, input                                                */
+  /*  Tick                                                               */
   /* ------------------------------------------------------------------ */
 
   private onTick = (ticker: { deltaMS: number }): void => {
@@ -764,23 +725,18 @@ export class BaseScene {
     const now = performance.now();
 
     if (this.fireLit) {
-      const frames = this.textures.campfireLit;
-      const fms = WORLD.campfireLit.frameMs ?? 150;
-      const idx = Math.floor(now / fms) % frames.length;
-      if (this.campfireSprite.texture !== frames[idx]) this.campfireSprite.texture = frames[idx];
-
       this.glowT += dt / 1000;
-      const pulse = 1 + Math.sin(this.glowT * 7.3) * 0.06 + Math.sin(this.glowT * 13.1) * 0.03;
-      this.glow.alpha = 0.34 * pulse;
+      const pulse = 1 + Math.sin(this.glowT * 7.3) * 0.07 + Math.sin(this.glowT * 13.1) * 0.035;
+      this.glow.alpha = 0.38 * pulse;
       this.glow.scale.set(this.glowBase.x * pulse, this.glowBase.y * pulse);
 
       this.emberAcc += dt;
-      while (this.emberAcc > 170) {
-        this.emberAcc -= 170;
+      while (this.emberAcc > 190) {
+        this.emberAcc -= 190;
         if (!this.reduceMotion) this.spawnEmber();
       }
     }
-    if (this.hasCabin) {
+    if (this.hasCabin && this.fireLit) {
       this.smokeAcc += dt;
       while (this.smokeAcc > 430) {
         this.smokeAcc -= 430;
@@ -805,28 +761,120 @@ export class BaseScene {
     }
   };
 
+  /* ------------------------------------------------------------------ */
+  /*  Layout + zoom                                                      */
+  /* ------------------------------------------------------------------ */
+
   private layout(): void {
     if (!this.inited) return;
     const w = this.app.screen.width;
     const h = this.app.screen.height;
     const portrait = h >= w;
-    // Portrait: let the island use the full width and tuck its outer trees behind the side rails.
-    const availW = Math.max(120, (portrait ? w - 6 : w - 10));
+    const availW = Math.max(120, portrait ? w - 6 : w - 10);
     const top = portrait ? 10 : 54;
     const bottom = portrait ? 10 : 88;
     const availH = Math.max(120, h - top - bottom - 10);
-    const scale = Math.min(availW / BOUNDS.w, availH / BOUNDS.h, 5.4);
+    this.baseScale = Math.min(availW / BOUNDS.w, availH / BOUNDS.h, 5.4);
+    this.zoom = 1;
+    this.homeScreen = { x: w / 2, y: portrait ? h * 0.44 : top + availH / 2 };
+    const scale = this.baseScale * this.zoom;
     this.world.scale.set(scale);
-    const cx = w / 2;
-    const cy = portrait ? h * 0.44 : top + availH / 2;
-    this.world.position.set(cx - BOUNDS.cx * scale, cy - BOUNDS.cy * scale);
+    this.world.position.set(this.homeScreen.x - BOUNDS.cx * scale, this.homeScreen.y - BOUNDS.cy * scale);
     this.app.stage.hitArea = this.app.screen;
   }
 
-  private onPointerDown = (e: { global: { x: number; y: number } }): void => {
+  /** Zoom by `factor`, keeping the world point under (sx, sy) fixed on screen. */
+  private zoomAt(sx: number, sy: number, factor: number): void {
+    const oldScale = this.baseScale * this.zoom;
+    const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, this.zoom * factor));
+    if (Math.abs(nextZoom - this.zoom) < 0.0001) return;
+    const wx = (sx - this.world.position.x) / oldScale;
+    const wy = (sy - this.world.position.y) / oldScale;
+    this.zoom = nextZoom;
+    const newScale = this.baseScale * this.zoom;
+    this.world.scale.set(newScale);
+    this.world.position.set(sx - wx * newScale, sy - wy * newScale);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /*  Input: tap to select, pinch / wheel to zoom                        */
+  /* ------------------------------------------------------------------ */
+
+  private onPointerDown = (e: { pointerId: number; global: { x: number; y: number } }): void => {
     if (!this.inited) return;
-    const p = this.world.toLocal(e.global as never);
-    // characters first
+    this.pointers.set(e.pointerId, { x: e.global.x, y: e.global.y });
+    if (this.pointers.size === 1) {
+      this.tapCandidate = { id: e.pointerId, x: e.global.x, y: e.global.y };
+      this.prevPinchDist = 0;
+    } else if (this.pointers.size === 2) {
+      this.tapCandidate = null;
+      this.prevPinchDist = this.pinchDistance();
+    }
+  };
+
+  private pinchDistance(): number {
+    const pts = Array.from(this.pointers.values());
+    if (pts.length < 2) return 0;
+    return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  }
+
+  private onPointerMove = (e: { pointerId: number; global: { x: number; y: number } }): void => {
+    if (!this.inited) return;
+    const cur = this.pointers.get(e.pointerId);
+    if (!cur) return;
+    cur.x = e.global.x;
+    cur.y = e.global.y;
+    if (this.pointers.size === 2) {
+      const dist = this.pinchDistance();
+      if (this.prevPinchDist > 0 && dist > 0) {
+        const pts = Array.from(this.pointers.values());
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        this.zoomAt(midX, midY, dist / this.prevPinchDist);
+      }
+      this.prevPinchDist = dist;
+    }
+  };
+
+  private onPointerUp = (e: { pointerId: number; global: { x: number; y: number } }): void => {
+    if (!this.inited) return;
+    const cur = this.pointers.get(e.pointerId);
+    const tap = this.tapCandidate;
+    if (cur) {
+      cur.x = e.global.x;
+      cur.y = e.global.y;
+    }
+    this.pointers.delete(e.pointerId);
+    if (this.pointers.size < 2) this.prevPinchDist = 0;
+    if (
+      tap &&
+      tap.id === e.pointerId &&
+      this.pointers.size === 0 &&
+      Math.hypot(e.global.x - tap.x, e.global.y - tap.y) < 10
+    ) {
+      this.handleTap(e.global.x, e.global.y);
+    }
+    if (this.pointers.size === 0) this.tapCandidate = null;
+  };
+
+  private onPointerCancel = (e: { pointerId: number }): void => {
+    this.pointers.delete(e.pointerId);
+    this.prevPinchDist = 0;
+    if (this.pointers.size === 0) this.tapCandidate = null;
+  };
+
+  private onWheel = (ev: WheelEvent): void => {
+    if (!this.inited) return;
+    ev.preventDefault();
+    const rect = this.app.canvas.getBoundingClientRect();
+    const sx = ev.clientX - rect.left;
+    const sy = ev.clientY - rect.top;
+    const factor = ev.deltaY < 0 ? 1.12 : 1 / 1.12;
+    this.zoomAt(sx, sy, factor);
+  };
+
+  private handleTap(sx: number, sy: number): void {
+    const p = this.world.toLocal({ x: sx, y: sy } as never) as { x: number; y: number };
     let best: Actor | null = null;
     let bestY = -Infinity;
     for (const a of this.actors.values()) {
@@ -844,11 +892,6 @@ export class BaseScene {
       this.cbs.onSelectCharacter(best.id);
       return;
     }
-    const fire = iso(POS.campfire.c, POS.campfire.r);
-    if (Math.abs(p.x - fire.x) <= 12 && p.y >= fire.y - 21 && p.y <= fire.y + 4) {
-      this.cbs.onSelectBuilding('campfire');
-      return;
-    }
     const home = iso(POS.tent.c, POS.tent.r);
     if (this.hasCabin) {
       if (Math.abs(p.x - home.x) <= 31 && p.y >= home.y - 52 && p.y <= home.y + 3) {
@@ -860,5 +903,5 @@ export class BaseScene {
       return;
     }
     this.cbs.onSelectBuilding(null);
-  };
+  }
 }

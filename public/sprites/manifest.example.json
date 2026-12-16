@@ -2,14 +2,6 @@
   "_comment": "Copy this file to public/sprites/manifest.json and point each sprite at your own horizontal strip PNGs. Dimensions below are the built-in sizes — matching them gives a 1:1 swap. See SPRITES.md.",
   "sprites": {
     "tent": { "src": "/sprites/tent.png", "frameWidth": 46, "frameHeight": 34 },
-    "cabin": { "src": "/sprites/cabin.png", "frameWidth": 60, "frameHeight": 52 },
-    "campfireUnlit": { "src": "/sprites/campfireUnlit.png", "frameWidth": 20, "frameHeight": 22 },
-    "campfireLit": { "src": "/sprites/campfireLit.png", "frameWidth": 20, "frameHeight": 22 },
-    "pine": { "src": "/sprites/pine.png", "frameWidth": 24, "frameHeight": 34 },
-    "pineTall": { "src": "/sprites/pineTall.png", "frameWidth": 24, "frameHeight": 38 },
-    "bush": { "src": "/sprites/bush.png", "frameWidth": 16, "frameHeight": 11 },
-    "rock": { "src": "/sprites/rock.png", "frameWidth": 14, "frameHeight": 10 },
-    "stump": { "src": "/sprites/stump.png", "frameWidth": 12, "frameHeight": 9 },
-    "garden": { "src": "/sprites/garden.png", "frameWidth": 30, "frameHeight": 16 }
+    "cabin": { "src": "/sprites/cabin.png", "frameWidth": 60, "frameHeight": 52 }
   }
 }

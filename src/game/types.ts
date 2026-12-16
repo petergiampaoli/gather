@@ -17,7 +17,9 @@ export type TutorialStep =
   | 'arrival'
   | 'done';
 export type ViewId = 'base' | 'characters' | 'tasks' | 'resources' | 'map' | 'news';
-export type BuildingKind = 'tent' | 'cabin' | 'campfire';
+export type TasksTab = 'quest' | 'base' | 'explore';
+export type BuildingKind = 'tent' | 'cabin';
+export type Phase = 'title' | 'intro' | 'creation' | 'splash' | 'playing';
 export type NewsKind =
   | 'quest'
   | 'scout'
@@ -106,11 +108,21 @@ export interface Quest {
   completesAt: number;
 }
 
+export interface NewsPayload {
+  yields?: Partial<Record<ResourceId, number>>;
+  memberIds?: string[];
+  memberNames?: string[];
+  characterId?: string;
+  areaId?: AreaId;
+  itemId?: ItemId;
+}
+
 export interface NewsItem {
   id: string;
   at: number;
   kind: NewsKind;
   text: string;
+  payload?: NewsPayload;
 }
 
 export interface BaseState {
@@ -128,14 +140,16 @@ export interface TutorialState {
 }
 
 export interface Settings {
-  speed: 1 | 10 | 60;
   reduceMotion: boolean;
 }
 
 export interface GameData {
   playerName: string;
   settings: Settings;
+  /** in-game elapsed time in ms — runs 1:1 with the real clock */
   gameTime: number;
+  /** real wall-clock timestamp (Date.now()) of the last sync, used to catch up while the app was closed */
+  wallTime: number;
   base: BaseState;
   resources: Record<ResourceId, number>;
   ownedItems: ItemId[];
@@ -161,12 +175,18 @@ export type ModalState =
   | { type: 'character'; id: string }
   | { type: 'profile' }
   | { type: 'prefs' }
+  | { type: 'article'; newsId: string }
+  | { type: 'mapPicker' }
   | null;
 
 export interface UIState {
   view: ViewId;
+  tasksTab: TasksTab;
   modal: ModalState;
   selectedBuilding: BuildingKind | null;
   toast: { id: number; text: string } | null;
-  tasksAreaDraft: AreaId | null;
+  /** currently chosen quest target in Tasks → Quest */
+  questArea: AreaId;
+  /** highlighted area in Tasks → Explore after jumping from the map */
+  tasksExploreDraft: AreaId | null;
 }

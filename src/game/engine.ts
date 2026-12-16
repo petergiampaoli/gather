@@ -30,6 +30,7 @@ import type {
   GameData,
   NewsItem,
   NewsKind,
+  NewsPayload,
   Quest,
   ResourceId,
   SkillId,
@@ -295,8 +296,14 @@ export function minutesToSlider(min: number): number {
 /*  News                                                               */
 /* ------------------------------------------------------------------ */
 
-export function pushNews(d: GameData, events: NewsItem[], kind: NewsKind, text: string): void {
-  events.push({ id: uid('n'), at: d.gameTime, kind, text });
+export function pushNews(
+  d: GameData,
+  events: NewsItem[],
+  kind: NewsKind,
+  text: string,
+  payload?: NewsPayload,
+): void {
+  events.push(payload ? { id: uid('n'), at: d.gameTime, kind, text, payload } : { id: uid('n'), at: d.gameTime, kind, text });
 }
 
 export function mergeNews(events: NewsItem[], prev: NewsItem[]): NewsItem[] {
@@ -330,6 +337,7 @@ export function gainSkill(
       events,
       'skill',
       `${c.name}'s ${SKILL_META[skill].name} reached Lv ${s.level} — ${SKILL_META[skill].effect(s.level)}.`,
+      { characterId: c.id },
     );
   }
 }
@@ -359,7 +367,9 @@ export function gainCharXp(
     c.popularity += 2;
     c.baseImpact += 4;
     ups++;
-    pushNews(d, events, 'level', `${c.name} reached level ${c.level}! ${gains.join(', ')}.`);
+    pushNews(d, events, 'level', `${c.name} reached level ${c.level}! ${gains.join(', ')}.`, {
+      characterId: c.id,
+    });
   }
 }
 
@@ -515,15 +525,15 @@ function applyCharTick(d: GameData, c: Character, restfulId: string | null, even
       d.resources.cookedSquirrel--;
       c.hunger = clamp(c.hunger + 45, 0, 100);
       c.mood = clamp(c.mood + 5, 0, 100);
-      pushNews(d, events, 'cook', `${c.name} ate a cooked squirrel.`);
+      pushNews(d, events, 'cook', `${c.name} ate a cooked squirrel.`, { characterId: c.id });
     } else if (d.resources.berries > 0) {
       d.resources.berries--;
       c.hunger = clamp(c.hunger + 20, 0, 100);
-      pushNews(d, events, 'cook', `${c.name} ate a handful of berries.`);
+      pushNews(d, events, 'cook', `${c.name} ate a handful of berries.`, { characterId: c.id });
     } else if (d.resources.mushrooms > 0) {
       d.resources.mushrooms--;
       c.hunger = clamp(c.hunger + 18, 0, 100);
-      pushNews(d, events, 'cook', `${c.name} ate a mushroom.`);
+      pushNews(d, events, 'cook', `${c.name} ate a mushroom.`, { characterId: c.id });
     }
   }
 
@@ -553,14 +563,13 @@ function applyCharTick(d: GameData, c: Character, restfulId: string | null, even
       case 'cook': {
         c.stamina = clamp(c.stamina - 0.06, 0, maxStamina(c));
         gainSkill(d, c, 'cooking', 0.8 * xpMult, events);
-        const interval = Math.max(
-          2,
-          Math.round(6 / (1 + 0.12 * (c.skills.cooking.level - 1) + 0.03 * c.stats.int)),
-        );
+        const interval = cookIntervalTicks(c);
         if (c.task.ticks % interval === 0 && d.base.fireLit && d.resources.squirrelMeat > 0) {
           d.resources.squirrelMeat--;
           d.resources.cookedSquirrel++;
-          pushNews(d, events, 'cook', `${c.name} cooked a squirrel over the fire.`);
+          pushNews(d, events, 'cook', `${c.name} cooked a squirrel over the fire.`, {
+            characterId: c.id,
+          });
           tOnCooked(d);
         }
         break;
@@ -591,6 +600,49 @@ function applyCharTick(d: GameData, c: Character, restfulId: string | null, even
     c.stamina = clamp(c.stamina + (restful ? 2.2 : 0.5), 0, maxStamina(c));
     if (restful) c.mood = clamp(c.mood + 0.3, 0, 100);
   }
+}
+
+export function cookIntervalTicks(c: Character): number {
+  return Math.max(2, Math.round(6 / (1 + 0.12 * (c.skills.cooking.level - 1) + 0.03 * c.stats.int)));
+}
+
+/** How many 30s ticks make up one "batch" of this camp task when hurried. */
+export function hurryBatchSize(c: Character): number {
+  if (!c.task) return 0;
+  const cur = c.task.ticks;
+  switch (c.task.type) {
+    case 'farm':
+      return 6 - (cur % 6);
+    case 'cook': {
+      const iv = cookIntervalTicks(c);
+      return iv - (cur % iv);
+    }
+    case 'build':
+      return 4 - (cur % 4);
+    case 'learn':
+      return 10;
+    case 'guard':
+      return 10;
+    case 'rest':
+      return 8;
+  }
+}
+
+/** Instantly resolve an active quest (cost handling lives in the store). */
+export function rushQuest(d: GameData, questId: string, events: NewsItem[]): boolean {
+  const q = d.quests.find((x) => x.id === questId);
+  if (!q) return false;
+  resolveQuest(d, q, events);
+  d.quests = d.quests.filter((x) => x.id !== questId);
+  return true;
+}
+
+/** Instantly apply one full batch of the character's current camp task. */
+export function hurryTaskBatch(d: GameData, c: Character, events: NewsItem[]): boolean {
+  if (!c.task || c.status !== 'available') return false;
+  const n = hurryBatchSize(c);
+  for (let i = 0; i < n; i++) applyCharTick(d, c, null, events);
+  return true;
 }
 
 function finishQuestForMember(
@@ -632,6 +684,12 @@ function resolveQuest(d: GameData, q: Quest, events: NewsItem[]): void {
       events,
       'quest',
       `Quest returned — ${area.name} (${fmtDuration(q.durationMin)}): ${summaryLine(res.yields) || 'nothing found'}.`,
+      {
+        yields: { ...res.yields },
+        memberIds: [...q.memberIds],
+        memberNames: members.map((m) => m.name),
+        areaId: q.areaId,
+      },
     );
     for (const note of res.notes) pushNews(d, events, 'info', note);
     for (const m of members) {
@@ -655,7 +713,11 @@ function resolveQuest(d: GameData, q: Quest, events: NewsItem[]): void {
   // Scout
   if (!d.areas[q.areaId]?.discovered) {
     d.areas[q.areaId] = { discovered: true };
-    pushNews(d, events, 'scout', `Discovered: ${area.name}! ${area.desc}`);
+    pushNews(d, events, 'scout', `Discovered: ${area.name}! ${area.desc}`, {
+      areaId: q.areaId,
+      memberIds: [...q.memberIds],
+      memberNames: members.map((m) => m.name),
+    });
     if (area.discoveryReward && !d.ownedItems.includes(area.discoveryReward)) {
       d.ownedItems.push(area.discoveryReward);
       const item = ITEMS[area.discoveryReward];
@@ -664,6 +726,7 @@ function resolveQuest(d: GameData, q: Quest, events: NewsItem[]): void {
         events,
         'scout',
         `Found: ${item.name} — ${area.rewardText ?? item.desc} (${item.effectText})`,
+        { areaId: q.areaId, itemId: area.discoveryReward },
       );
     }
   }
@@ -772,6 +835,7 @@ export function runSimulation(d: GameData, events: NewsItem[]): void {
         events,
         'arrival',
         `A stranger steps out of the treeline: ${c.name}. ${c.bio ?? ''}`.trim(),
+        { characterId: c.id },
       );
     } else {
       d.arrivalTimer.nextAt = d.gameTime + 5 * 60_000;

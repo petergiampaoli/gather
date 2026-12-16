@@ -1,10 +1,11 @@
 import { useMemo } from 'react';
-import { ITEMS, STAT_LIST } from '../game/data';
+import { ITEMS } from '../game/data';
 import * as E from '../game/engine';
 import { useGame } from '../game/store';
 import type { Character } from '../game/types';
+import { Avatar } from './Avatar';
 import { Bar } from './common';
-import { CharPortrait, PixelIcon } from './PixelIcon';
+import { UiIcon } from './UiIcon';
 
 function RosterRow({ c, onOpen }: { c: Character; onOpen: () => void }) {
   const busy = E.isBusy(c);
@@ -15,9 +16,7 @@ function RosterRow({ c, onOpen }: { c: Character; onOpen: () => void }) {
         <span className="lv-num">{c.level}</span>
         <span className="lv-lbl">LV</span>
       </div>
-      <div className="rr-portrait">
-        <CharPortrait palette={c.palette} scale={2} anim={c.status === 'questing' ? 'walk' : c.task ? 'task' : 'idle'} />
-      </div>
+      <Avatar name={c.name} palette={c.palette} size={42} />
       <div className="rr-main">
         <div className="rr-name-row">
           <span className="rr-name">{c.name}</span>
@@ -26,18 +25,17 @@ function RosterRow({ c, onOpen }: { c: Character; onOpen: () => void }) {
         <div className="rr-task">{E.taskLabel(c)}</div>
         <div className="rr-meters">
           <div className="rr-meter">
-            <PixelIcon name="mood" size={14} />
+            <UiIcon name="mood" size={14} />
             <Bar value={c.mood} max={100} color={moodColor} />
             <span>{Math.round(c.mood)}</span>
           </div>
           <div className="rr-meter">
-            <PixelIcon name="bolt" size={14} />
+            <UiIcon name="bolt" size={14} />
             <Bar value={c.stamina} max={E.maxStamina(c)} color="var(--stamina)" />
             <span>{Math.round(c.stamina)}</span>
           </div>
         </div>
       </div>
-      <div className="rr-arrow">›</div>
     </button>
   );
 }
@@ -54,9 +52,7 @@ function ArrivalCard({
   return (
     <div className="arrival-card">
       <div className="arrival-top">
-        <div className="arrival-portrait">
-          <CharPortrait palette={c.palette} scale={3} anim="idle" />
-        </div>
+        <Avatar name={c.name} palette={c.palette} size={54} />
         <div className="arrival-info">
           <div className="arrival-name-row">
             <span className="arrival-name">{c.name}</span>
@@ -64,26 +60,22 @@ function ArrivalCard({
           </div>
           <p className="arrival-bio">{c.bio}</p>
           <div className="arrival-gear">
-            <PixelIcon name={ITEMS[c.clothing].icon} size={14} />
+            <UiIcon name={ITEMS[c.clothing].icon} size={14} />
             <span>{ITEMS[c.clothing].name}</span>
             {c.tool && (
               <>
                 <span className="dot">·</span>
-                <PixelIcon name={ITEMS[c.tool].icon} size={14} />
+                <UiIcon name={ITEMS[c.tool].icon} size={14} />
                 <span>{ITEMS[c.tool].name}</span>
               </>
             )}
           </div>
         </div>
       </div>
-      <div className="arrival-stats">
-        {STAT_LIST.map((s) => (
-          <div className="arrival-stat" key={s.id}>
-            <span className="as-short">{s.short}</span>
-            <span className="as-val">{c.stats[s.id]}</span>
-          </div>
-        ))}
-      </div>
+      <p className="stat-lock">
+        <UiIcon name="lock" size={14} />
+        Stats reveal themselves once they choose to stay.
+      </p>
       <div className="arrival-actions">
         <button className="btn primary" onClick={onAccept}>
           Welcome to the fire
@@ -113,13 +105,10 @@ export function CharactersView() {
 
   return (
     <div className="view characters-view">
-      <header className="view-head">
-        <h1>The Hands</h1>
-        <p className="muted">
-          {roster.length} in camp · {inCamp} around the fire · {roster.length - inCamp} away · sorted by
-          level
-        </p>
-      </header>
+      <p className="sheet-sub">
+        {roster.length} in camp · {inCamp} around the fire · {roster.length - inCamp} away · sorted by
+        level
+      </p>
 
       <div className="roster-list">
         {sorted.map((c) => (

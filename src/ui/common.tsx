@@ -1,5 +1,5 @@
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
-import { PixelIcon } from './PixelIcon';
+import { UiIcon } from './UiIcon';
 
 export function Bar({
   value,
@@ -53,10 +53,10 @@ export function Modal({
     >
       <div className={`modal-sheet ${className ?? ''}`} role="dialog" aria-modal="true">
         <div className="modal-head">
-          {icon && <PixelIcon name={icon} size={22} />}
+          {icon && <UiIcon name={icon} size={20} className="modal-head-icon" />}
           <h2 className="modal-title">{title}</h2>
           <button className="icon-btn modal-x" onClick={onClose} aria-label="Close">
-            ✕
+            <UiIcon name="x" size={18} />
           </button>
         </div>
         <div className="modal-body">{children}</div>

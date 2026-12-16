@@ -1,5 +1,5 @@
-// End-to-end smoke test + screenshot tour. Uses the system Chrome via playwright-core.
-// Usage: npm run build && node scripts/e2e.mjs
+// End-to-end smoke test + screenshot tour for the clean-UI pass.
+// Uses system Chrome via playwright-core. Run: npm run build && node scripts/e2e.mjs
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
@@ -35,15 +35,23 @@ const shot = async (name) => {
   console.log('shot', name);
 };
 const dock = (label) => page.locator('.dock-item').filter({ hasText: label }).first().click();
+const subTab = (label) => page.locator('.subnav-tab').filter({ hasText: label }).first().click();
 const log = (k, v) => console.log('   ', k + ':', v);
 const assert = (cond, msg) => {
   if (!cond) throw new Error('ASSERT: ' + msg);
 };
+const tutorialTitle = () => page.locator('.tutorial-title').first().innerText().catch(() => 'none');
+const scrollSheet = (y = 0) =>
+  page.locator('.sheet-body').evaluate((el, yy) => el.scrollTo(0, yy), y);
 
 try {
+  /* ---------------- first-run: clean title → intro → creation ---------------- */
   await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.evaluate(() => localStorage.clear());
+  await page.reload({ waitUntil: 'networkidle' });
   await page.waitForSelector('.title-logo');
-  await wait(600);
+  await wait(500);
+  assert((await page.getByRole('button', { name: 'Continue' }).count()) === 0, 'no Continue on title');
   await shot('01-title');
 
   step = 'begin';
@@ -65,216 +73,291 @@ try {
   const plus = page.locator('.stat-row').nth(0).locator('.step-btn').nth(1);
   for (let i = 0; i < 6; i++) await plus.click();
   await shot('04-creation-allocated');
-  assert(await page.locator('.points-left.done').count(), 'points should be spent');
   await page.locator('.creation-foot .btn.primary').click();
 
-  step = 'base-start + canvas taps';
+  /* ---------------- base: lone tent in dark fog ---------------- */
+  step = 'base-start';
   await page.waitForSelector('.base-canvas-host canvas');
-  await wait(1300);
+  await wait(1400);
   await shot('05-base-start');
-  log('tutorial', await page.locator('.tutorial-title').innerText());
-  // tap the tent on the Pixi canvas (coords derived from the portrait layout math)
+  log('tutorial', await tutorialTitle());
+  assert((await tutorialTitle()) === 'You wake.', 'first tutorial step');
+
+  // tap the tent on the canvas
   await page.mouse.click(195, 385);
   await wait(400);
   const tentTitle = await page.locator('.bp-title').innerText().catch(() => 'MISSING');
   log('canvas tap tent →', tentTitle);
-  assert(tentTitle === 'Tent', 'tapping the tent should open the tent panel');
-  await shot('06-tent-tap');
-  await page.locator('.building-panel .icon-btn').click();
-  await wait(300);
-  // tap the campfire
-  await page.mouse.click(225, 425);
-  await wait(400);
-  const fireTitle = await page.locator('.bp-title').innerText().catch(() => 'MISSING');
-  log('canvas tap campfire →', fireTitle);
-  assert(fireTitle === 'Cold Campfire', 'tapping the campfire should open the campfire panel');
-  await page.locator('.building-panel .icon-btn').click();
+  assert(tentTitle === 'Tent', 'tapping the tent opens the tent panel');
+  assert((await page.locator('.bp-fire').count()) === 1, 'tent panel has the fire section');
+  await shot('06-tent-panel');
+  await page.locator('.bp-close').click();
   await wait(300);
 
-  step = 'tasks';
+  /* ---------------- tasks sheet → quest tab → map picker ---------------- */
+  step = 'quest + map picker';
   await dock('Tasks');
-  await wait(400);
-  await page.locator('.preset').filter({ hasText: /^6m$/ }).click();
-  await page.locator('.party-chip').first().click();
-  await page.locator('.view-overlay').evaluate((el) => el.scrollTo(0, 0));
-  await wait(250);
-  await shot('07-tasks-ready');
-  await page.locator('.send-btn').click();
-  await wait(400);
-  await shot('08-tasks-sent');
-
-  step = 'speed & wait quest 1';
-  await page.locator('.tb-speed').click();
-  await page.locator('.tb-speed').click();
-  await page.waitForFunction(() => !document.querySelector('.quest-card'), null, { timeout: 25000 });
-  await wait(400);
-  await page.locator('.view-overlay').evaluate((el) => el.scrollTo(0, 220));
-  await shot('09-tasks-returned');
-
-  step = 'fire & cook';
-  await dock('Base');
-  await wait(500);
-  await shot('10-base-returned');
-  await page.locator('.tutorial-actions .btn.primary').click(); // Show me the fire
-  await page.waitForSelector('.building-panel');
+  await page.waitForSelector('.sheet');
+  await wait(450);
+  await shot('07-tasks-quest');
+  await page.locator('.loc-field').click();
+  await page.waitForSelector('.map-picker-modal');
   await wait(350);
-  await shot('11-campfire-panel');
-  await page.locator('.building-panel .btn.primary').click(); // light fire
-  await wait(500);
-  await page.locator('.building-panel .btn.primary').click(); // cook squirrel
-  await wait(500);
-  await shot('12-campfire-cooked');
-  await page.locator('.building-panel .icon-btn').click();
+  await shot('08-map-picker');
+  await page.locator('.map-node.known').first().click();
+  await wait(200);
+  await page.locator('.picker-actions .btn.primary').click(); // Quest here
   await wait(400);
-  await shot('13-base-fire-lit');
-  log('tutorial after cook', await page.locator('.tutorial-title').innerText());
-
-  step = 'second quest';
-  await page.locator('.tutorial-actions .btn.primary').click(); // Open Tasks
-  await wait(400);
+  assert((await page.locator('.loc-field .loc-text b').innerText()) === 'Surrounding Woods', 'area chosen');
   await page.locator('.preset').filter({ hasText: /^6m$/ }).click();
-  await page.locator('.party-chip').first().click();
+  await page.locator('.party-picker .party-chip').first().click();
+  await scrollSheet(0);
+  await wait(200);
+  await shot('09-tasks-ready');
   await page.locator('.send-btn').click();
+  await wait(350);
+  await scrollSheet(99999);
   await wait(300);
-  await page.waitForFunction(() => !document.querySelector('.quest-card'), null, { timeout: 25000 });
+  await shot('10-quest-active');
+  assert((await page.locator('.quest-card').count()) === 1, 'active quest card appears');
 
-  step = 'upgrade cabin';
+  /* ---------------- finish now ---------------- */
+  step = 'finish now';
+  await page.locator('.rush-btn').click();
+  await page.waitForFunction(() => !document.querySelector('.quest-card'), null, { timeout: 5000 });
+  await wait(300);
+  log('tutorial after rush', await tutorialTitle());
+  assert((await tutorialTitle()) === 'Light the fire', 'tutorial advances after rush');
+  await scrollSheet(0);
+  await wait(250);
+  await shot('11-tasks-after-rush');
+
+  /* ---------------- news article with full haul ---------------- */
+  step = 'news article';
+  await dock('News');
+  await wait(500);
+  await shot('12-news');
+  await page.locator('.news-item').first().click();
+  await page.waitForSelector('.article-modal');
+  await wait(350);
+  const haulCount = await page.locator('.article-modal .haul-item').count();
+  log('haul items in article', haulCount);
+  assert(haulCount >= 4, 'quest article lists every resource gained');
+  await shot('13-article-haul');
+  await page.locator('.article-modal .modal-x').click();
+  await wait(250);
+
+  /* ---------------- tent: light fire → cook ---------------- */
+  step = 'fire + cook via tent';
   await dock('Base');
   await wait(500);
+  await shot('14-base-tutorial');
   await page.locator('.tutorial-actions .btn.primary').click(); // Show me the tent
   await page.waitForSelector('.building-panel');
-  await wait(350);
-  await shot('14-tent-panel');
-  await page.locator('.building-panel .btn.primary').click(); // raise cabin
-  await wait(700);
-  assert((await page.locator('.bp-title').innerText()) === 'One-Room Cabin', 'panel should flip to cabin');
-  await shot('15-base-cabin');
-  await page.locator('.building-panel .icon-btn').click();
-  await wait(2600); // 60 game-seconds at ×60
-  log('tutorial after cabin', await page.locator('.tutorial-title').innerText());
-  assert(
-    (await page.locator('.tutorial-title').innerText()) === 'Someone at the treeline',
-    'arrival tutorial step expected',
-  );
+  await wait(300);
+  await page.locator('.building-panel .bp-fire .btn.primary').click(); // light fire
+  await wait(500);
+  await page.locator('.building-panel .bp-fire .btn.primary').click(); // cook squirrel
+  await wait(500);
+  await shot('15-tent-fire-lit');
+  await page.locator('.bp-close').click();
+  await wait(500);
+  await shot('16-base-fire-glow');
+  log('tutorial after cook', await tutorialTitle());
 
-  step = 'arrival';
-  await page.locator('.tutorial-actions .btn.primary').click(); // Open Characters
-  await page.waitForSelector('.arrival-card');
+  /* ---------------- second quest → cabin ---------------- */
+  step = 'cabin upgrade';
+  await page.locator('.tutorial-actions .btn.primary').click(); // Open Tasks
   await wait(400);
-  await shot('16-characters-arrival');
-  await page.locator('.arrival-card .btn.primary').click();
+  await subTab('Quest');
+  await wait(250);
+  await page.locator('.preset').filter({ hasText: /^6m$/ }).click();
+  await page.locator('.party-picker .party-chip').first().click();
+  await page.locator('.send-btn').click();
+  await wait(300);
+  await page.locator('.rush-btn').click();
+  await page.waitForFunction(() => !document.querySelector('.quest-card'), null, { timeout: 5000 });
+  await wait(300);
+  await dock('Base');
+  await wait(500);
+  assert((await tutorialTitle()) === 'Raise a cabin', 'tutorial asks for the cabin');
+  await page.locator('.tutorial-actions .btn.primary').click(); // Show me the tent
+  await page.waitForSelector('.building-panel');
+  await wait(300);
+  await page.locator('.bp-upgrade .btn.primary').click(); // raise cabin
   await wait(600);
-  await shot('17-characters-roster');
-  assert((await page.locator('.tutorial-card').count()) === 0, 'tutorial should be finished');
-  log('roster names', JSON.stringify(await page.locator('.rr-name').allInnerTexts()));
-  const truncated = await page
-    .locator('.rr-name')
-    .evaluateAll((els) => els.some((el) => el.scrollWidth > el.clientWidth + 1));
-  log('roster name truncated?', truncated);
+  assert((await page.locator('.bp-title').innerText()) === 'One-Room Cabin', 'panel flips to cabin');
+  await shot('17-cabin-panel');
+  await page.locator('.bp-close').click();
+  await wait(300);
+  log('tutorial after cabin', await tutorialTitle());
+  assert((await tutorialTitle()) === 'Someone at the treeline', 'arrival tutorial step');
 
-  step = 'character modal';
+  /* ---------------- while waiting for the real-time arrival (60 s) ---------------- */
+  step = 'zoom';
+  await page.locator('.zoom-btn[aria-label="Zoom in"]').click();
+  await page.locator('.zoom-btn[aria-label="Zoom in"]').click();
+  await wait(500);
+  await shot('18-zoom-in');
+  await page.locator('.zoom-btn[aria-label="Zoom out"]').click();
+  await page.locator('.zoom-btn[aria-label="Zoom out"]').click();
+  await wait(300);
+
+  step = 'base tasks + hurry';
+  await dock('Tasks');
+  await wait(450);
+  await subTab('Base');
+  await wait(350);
+  await shot('19-tasks-base');
+  await page.locator('.camp-task-row select').first().selectOption('farm');
+  await wait(400);
+  const berriesBefore = await page.evaluate(async () => {
+    // read via Resources view later; here just count hurry clicks
+    return true;
+  });
+  void berriesBefore;
+  await page.locator('.hurry-btn').first().click();
+  await page.locator('.hurry-btn').first().click();
+  await wait(350);
+  await dock('Resources');
+  await wait(500);
+  const berries = await page
+    .locator('.res-card')
+    .filter({ hasText: 'Berries' })
+    .locator('.res-count')
+    .innerText();
+  log('berries after 2 farm hurries', berries);
+  assert(Number(berries) >= 2, 'Hurry grants a farm batch instantly');
+  await shot('20-resources');
+
+  step = 'explore';
+  await dock('Tasks');
+  await wait(450);
+  await subTab('Explore');
+  await wait(350);
+  await shot('21-tasks-explore');
+  await page.locator('.explore-card .explore-form .btn.primary').first().click(); // send scout
+  await wait(400);
+  await page.locator('.explore-card .explore-form .btn.primary').first().click(); // finish now
+  await wait(500);
+  await shot('22-explore-after-scout');
+
+  step = 'map view';
+  await dock('Map');
+  await wait(500);
+  await shot('23-map');
+  await page.locator('.map-node.unknown').first().click();
+  await wait(300);
+  await shot('24-map-unknown');
+
+  /* ---------------- wait for the arrival (wall clock!) ---------------- */
+  step = 'arrival (real time wait)';
+  await dock('Characters');
+  await page.waitForSelector('.arrival-card', { timeout: 90000 });
+  await wait(450);
+  assert((await page.locator('.arrival-card .stat-lock').count()) === 1, 'arrival stats are locked');
+  assert((await page.locator('.arrival-stats').count()) === 0, 'no stat grid on arrival card');
+  await shot('25-characters-arrival');
+
+  step = 'stranger news → locked sheet → welcome';
+  await dock('News');
+  await wait(500);
+  await page.locator('.news-item.kind-arrival').first().click();
+  await page.waitForSelector('.character-modal');
+  await wait(350);
+  assert((await page.locator('.stat-lock-box').count()) === 1, 'stranger sheet hides stats');
+  await shot('26-stranger-sheet');
+  await page.locator('.modal-arrival-actions .btn.primary').click();
+  await wait(500);
+  await dock('Base');
+  await wait(450);
+  assert((await page.locator('.tutorial-card').count()) === 0, 'tutorial finished');
+  await dock('Characters');
+  await wait(500);
+  assert((await page.locator('.roster-row').count()) === 2, 'roster has two hands');
+  await shot('27-characters-roster');
+
+  step = 'character sheet';
   await page.locator('.roster-row').first().click();
   await page.waitForSelector('.character-modal');
   await wait(400);
-  await shot('18-character-modal');
+  await shot('28-character-sheet');
   await page.locator('.modal-body').evaluate((el) => el.scrollTo(0, 430));
   await wait(250);
-  const equipBefore = await page.locator('.equip-name').allInnerTexts();
-  const swapBtn = page.locator('.equip-opt').first();
-  if (await swapBtn.count()) {
-    await swapBtn.click();
-    await wait(250);
-  }
-  const equipAfter = await page.locator('.equip-name').allInnerTexts();
-  log('equip swap', JSON.stringify(equipBefore), '→', JSON.stringify(equipAfter));
-  await shot('19-character-modal-skills');
-  await page.locator('.modal-body').evaluate((el) => el.scrollTo(0, 99999));
-  await wait(250);
-  await shot('20-character-modal-history');
-  // assign Guard duty
-  await page.locator('.modal-body').evaluate((el) => el.scrollTo(0, 760));
-  await page.locator('.task-btn').filter({ hasText: 'Guard' }).click();
-  await wait(300);
-  assert(
-    (await page.locator('.task-btn.active').innerText()).includes('Guard'),
-    'Guard task should be active',
-  );
+  await shot('29-character-skills');
   await page.locator('.modal-x').click();
-  await wait(300);
-  await dock('Tasks');
-  await wait(300);
-  const banner = await page.locator('.guard-banner').innerText();
-  log('guard banner', banner.replace(/\s+/g, ' '));
-  assert(banner.includes('Guarded'), 'guard banner should report guarded');
-  await page.locator('.view-overlay').evaluate((el) => el.scrollTo(0, 99999));
-  await wait(300);
-  await shot('21-tasks-camp');
 
-  step = 'map scout';
-  await dock('Map');
-  await wait(400);
-  await shot('22-map');
-  await page.locator('.map-node.unknown').first().click();
-  await wait(300);
-  await page.locator('.scout-form .btn.primary').click();
-  await page.waitForFunction(
-    () => document.querySelectorAll('.map-node.known').length >= 2,
-    null,
-    { timeout: 30000 },
-  );
-  await page.locator('.map-node.known').first().click();
-  await wait(300);
-  await shot('23-map-scouted');
-
-  step = 'resources & news';
-  await dock('Resources');
-  await wait(400);
-  await shot('24-resources');
-  await dock('News');
-  await wait(400);
-  await shot('25-news');
-
+  /* ---------------- profile + prefs ---------------- */
   step = 'profile & prefs';
+  await dock('Base');
+  await wait(300);
   await page.locator('.tb-btn[aria-label="Profile"]').click();
   await wait(300);
-  await shot('26-profile');
+  await shot('30-profile');
   await page.locator('.modal-x').click();
   await page.locator('.tb-btn[aria-label="Preferences"]').click();
   await wait(300);
-  await shot('27-prefs');
+  assert((await page.locator('.seg-row').count()) === 0, 'no time-skip control remains');
+  await shot('31-prefs');
   await page.locator('.modal-x').click();
 
+  /* ---------------- landscape ---------------- */
   step = 'landscape';
-  await page.locator('.tb-speed').click(); // back to ×1
-  await dock('Base');
   await page.setViewportSize({ width: 844, height: 390 });
-  await wait(1000);
-  await shot('28-base-landscape');
+  await wait(900);
+  await shot('32-base-landscape');
+  await dock('Tasks');
+  await wait(550);
+  await shot('33-tasks-landscape');
   await dock('Characters');
   await wait(500);
-  await shot('29-characters-landscape');
-  await dock('Tasks');
-  await wait(500);
-  await shot('30-tasks-landscape');
+  await shot('34-characters-landscape');
   await dock('Base');
-  await wait(600);
-  await shot('31-base-landscape-settled');
+  await wait(400);
 
+  /* ---------------- persistence reload → splash → straight to base ---------------- */
   step = 'persistence reload';
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.reload({ waitUntil: 'networkidle' });
-  await page.waitForSelector('.title-logo');
-  await wait(500);
-  assert((await page.getByRole('button', { name: 'Continue' }).count()) === 1, 'Continue should exist');
-  await shot('32-title-continue');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.waitForSelector('.base-canvas-host canvas');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.splash-screen', { timeout: 5000 });
+  await shot('35-splash');
+  assert((await page.locator('.title-screen').count()) === 0, 'returning player skips title');
+  await page.waitForSelector('.base-canvas-host canvas', { timeout: 8000 });
   await wait(1200);
-  await shot('33-base-reloaded');
+  await shot('36-base-reloaded');
   await dock('Characters');
-  await wait(400);
-  assert((await page.locator('.roster-row').count()) === 2, 'roster should persist across reload');
-  log('persisted roster size', await page.locator('.roster-row').count());
+  await wait(500);
+  assert((await page.locator('.roster-row').count()) === 2, 'roster persisted');
+  log('persisted roster', await page.locator('.roster-row').count());
+
+  /* ---------------- offline time passes while closed ---------------- */
+  step = 'offline catch-up';
+  await dock('Tasks');
+  await wait(450);
+  await subTab('Quest');
+  await wait(250);
+  await page.locator('.preset').filter({ hasText: /^6m$/ }).click();
+  await page.locator('.party-picker .party-chip').first().click();
+  await page.locator('.send-btn').click();
+  await wait(350);
+  assert((await page.locator('.quest-card').count()) === 1, 'quest active before closing');
+  await page.evaluate(() => {
+    const raw = localStorage.getItem('gather-save-v1');
+    const save = JSON.parse(raw);
+    save.state.wallTime = Date.now() - 10 * 60 * 1000; // pretend the app was closed for 10 minutes
+    localStorage.setItem('gather-save-v1', JSON.stringify(save));
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.splash-screen', { timeout: 5000 });
+  await page.waitForSelector('.base-canvas-host canvas', { timeout: 8000 });
+  await wait(1000);
+  await dock('News');
+  await wait(500);
+  const newsTexts = await page.locator('.news-text').allInnerTexts();
+  log('top news after offline', JSON.stringify(newsTexts.slice(0, 2).map((t) => t.slice(0, 48))));
+  assert(newsTexts.some((t) => t.includes('while you were away')), 'offline note in news');
+  assert(newsTexts.some((t) => t.includes('Quest returned')), 'quest completed while closed');
+  await shot('37-offline-catchup');
   console.log('\nE2E PASSED');
 } catch (e) {
   console.error('E2E FAILED at step:', step, '\n', e);

@@ -3,8 +3,9 @@ import { ITEMS, SKILL_IDS, SKILL_META, STAT_LIST, TASK_IDS, TASK_META } from '..
 import * as E from '../game/engine';
 import { useGame } from '../game/store';
 import type { Character, ItemId, SkillId, TaskType } from '../game/types';
+import { Avatar } from './Avatar';
 import { Bar, Modal } from './common';
-import { CharPortrait, PixelIcon } from './PixelIcon';
+import { UiIcon } from './UiIcon';
 
 function Vital({
   icon,
@@ -12,18 +13,16 @@ function Vital({
   value,
   max,
   color,
-  suffix,
 }: {
   icon: string;
   label: string;
   value: number;
   max: number;
   color: string;
-  suffix?: string;
 }) {
   return (
     <div className="vital">
-      <PixelIcon name={icon} size={18} />
+      <UiIcon name={icon} size={17} />
       <div className="vital-main">
         <div className="vital-row">
           <span className="vital-label">{label}</span>
@@ -31,7 +30,6 @@ function Vital({
             {Math.round(value)}
             <span className="vital-max">
               /{Math.round(max)}
-              {suffix}
             </span>
           </span>
         </div>
@@ -58,11 +56,7 @@ function EquipSlot({
   return (
     <div className="equip-slot">
       <div className="equip-current">
-        {current ? (
-          <PixelIcon name={current.icon} size={28} />
-        ) : (
-          <span className="equip-empty">—</span>
-        )}
+        {current ? <UiIcon name={current.icon} size={22} /> : <span className="equip-empty">—</span>}
         <div className="equip-text">
           <span className="equip-slot-lbl">{slot === 'clothing' ? 'Clothing' : 'Tool / weapon'}</span>
           <span className="equip-name">{current ? current.name : 'Nothing'}</span>
@@ -74,7 +68,7 @@ function EquipSlot({
           <span className="equip-swap-lbl">Swap:</span>
           {options.map((id) => (
             <button key={id} className="equip-opt" onClick={() => onEquip(id)} title={ITEMS[id].effectText}>
-              <PixelIcon name={ITEMS[id].icon} size={16} />
+              <UiIcon name={ITEMS[id].icon} size={15} />
               <span>{ITEMS[id].name}</span>
             </button>
           ))}
@@ -85,16 +79,81 @@ function EquipSlot({
 }
 
 export function CharacterModal({ id }: { id: string }) {
-  const c = useGame((s) => s.roster.find((x) => x.id === id));
+  const rosterChar = useGame((s) => s.roster.find((x) => x.id === id));
+  const arrivalChar = useGame((s) => s.arrivals.find((x) => x.id === id));
   const owned = useGame((s) => s.ownedItems);
   const rosterLen = useGame((s) => s.roster.length);
   const closeModal = useGame((s) => s.closeModal);
   const equipItem = useGame((s) => s.equipItem);
   const setCampTask = useGame((s) => s.setCampTask);
   const castOut = useGame((s) => s.castOut);
+  const acceptArrival = useGame((s) => s.acceptArrival);
+  const declineArrival = useGame((s) => s.declineArrival);
   const [confirmOut, setConfirmOut] = useState(false);
 
+  const c = rosterChar ?? arrivalChar;
   if (!c) return null;
+  const isArrival = !rosterChar;
+
+  // Stranger sheet: full stats stay hidden until they choose to stay in camp.
+  if (isArrival) {
+    return (
+      <Modal title={c.name} icon="people" onClose={closeModal} className="character-modal">
+        <section className="char-hero">
+          <div className="char-hero-avatar">
+            <Avatar name={c.name} palette={c.palette} size={80} />
+          </div>
+          <div className="char-hero-info">
+            <div className="char-hero-top">
+              <span className="char-level-badge">LV 1</span>
+              <span className="chip chip-task">STRANGER</span>
+            </div>
+            {c.bio && <p className="char-bio">{c.bio}</p>}
+            <div className="arrival-gear">
+              <UiIcon name={ITEMS[c.clothing].icon} size={14} />
+              <span>{ITEMS[c.clothing].name}</span>
+              {c.tool && (
+                <>
+                  <span className="dot">·</span>
+                  <UiIcon name={ITEMS[c.tool].icon} size={14} />
+                  <span>{ITEMS[c.tool].name}</span>
+                </>
+              )}
+            </div>
+          </div>
+        </section>
+        <div className="stat-lock-box">
+          <UiIcon name="lock" size={18} />
+          <div>
+            <b>Stats are hidden</b>
+            <span>
+              You will only see what they are made of after you choose to let them stay in camp.
+            </span>
+          </div>
+        </div>
+        <div className="arrival-actions modal-arrival-actions">
+          <button
+            className="btn primary"
+            onClick={() => {
+              acceptArrival(c.id);
+              closeModal();
+            }}
+          >
+            Welcome to the fire
+          </button>
+          <button
+            className="btn ghost danger-text"
+            onClick={() => {
+              declineArrival(c.id);
+              closeModal();
+            }}
+          >
+            Turn away
+          </button>
+        </div>
+      </Modal>
+    );
+  }
 
   const hpMax = E.maxHp(c);
   const stMax = E.maxStamina(c);
@@ -107,12 +166,8 @@ export function CharacterModal({ id }: { id: string }) {
   return (
     <Modal title={c.name} icon="people" onClose={closeModal} className="character-modal">
       <section className="char-hero">
-        <div className="char-hero-portrait">
-          <CharPortrait
-            palette={c.palette}
-            scale={4}
-            anim={questing ? 'walk' : task ? 'task' : 'idle'}
-          />
+        <div className="char-hero-avatar">
+          <Avatar name={c.name} palette={c.palette} size={80} />
         </div>
         <div className="char-hero-info">
           <div className="char-hero-top">
@@ -141,7 +196,7 @@ export function CharacterModal({ id }: { id: string }) {
             </div>
             <div className="metric">
               <span className="metric-val">{E.combatPower(c).toFixed(1)}</span>
-              <span className="metric-lbl">Combat power</span>
+              <span className="metric-lbl">Combat</span>
             </div>
           </div>
         </div>
@@ -214,7 +269,7 @@ export function CharacterModal({ id }: { id: string }) {
                 className={`task-btn ${task === null ? 'active' : ''}`}
                 onClick={() => setCampTask(c.id, null)}
               >
-                <span className="task-btn-icon">·</span>
+                <UiIcon name="idle" size={16} />
                 <span>Idle</span>
               </button>
               {TASK_IDS.map((t: TaskType) => (
@@ -223,7 +278,7 @@ export function CharacterModal({ id }: { id: string }) {
                   className={`task-btn ${task === t ? 'active' : ''}`}
                   onClick={() => setCampTask(c.id, t)}
                 >
-                  <PixelIcon name={TASK_META[t].icon} size={18} />
+                  <UiIcon name={TASK_META[t].icon} size={16} />
                   <span>{TASK_META[t].name}</span>
                 </button>
               ))}
@@ -258,9 +313,7 @@ export function CharacterModal({ id }: { id: string }) {
                         +{v} {SKILL_META[k].name.toLowerCase()}
                       </span>
                     ))}
-                  {h.yields && (
-                    <span className="gain-yield">{E.summaryLine(h.yields)}</span>
-                  )}
+                  {h.yields && <span className="gain-yield">{E.summaryLine(h.yields)}</span>}
                 </div>
               </div>
             ))}
@@ -298,7 +351,9 @@ export function CharacterModal({ id }: { id: string }) {
             </button>
             {(rosterLen <= 1 || questing) && (
               <span className="cast-note">
-                {rosterLen <= 1 ? 'You cannot cast out your last hand.' : 'They are still out on a quest.'}
+                {rosterLen <= 1
+                  ? 'You cannot cast out your last hand.'
+                  : 'They are still out on a quest.'}
               </span>
             )}
           </>

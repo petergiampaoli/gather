@@ -26,6 +26,21 @@ export const MAX_PARTY = 3;
 export const CREATION_POINTS = 6;
 export const CREATION_STAT_BASE = 3;
 export const CREATION_STAT_MAX = 10;
+/** Instant-finish costs. Zero means free; set a wood price here when instant actions should cost resources. */
+export const RUSH_QUEST_COST = { wood: 0 };
+export const RUSH_TASK_COST: Record<TaskType, { wood: number }> = {
+  guard: { wood: 0 },
+  farm: { wood: 0 },
+  cook: { wood: 0 },
+  build: { wood: 0 },
+  learn: { wood: 0 },
+  rest: { wood: 0 },
+};
+
+export function rushCostLabel(cost: { wood: number }): string {
+  return cost.wood > 0 ? `${cost.wood} wood` : 'free';
+}
+
 export const MAX_QUEUE_NEWS = 80;
 
 /* ------------------------------------------------------------------ */
